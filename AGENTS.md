@@ -1,7 +1,7 @@
 # AGENTS.md — oekit/httpx
 
-> Hertz Client 高层封装——服务发现/熔断/指数退避重试/弹性指标/OTel 透传 + loadbalance
-> 当前版本：`v0.1.6` · module：`github.com/oekit/httpx` · org：[oekit = Open Easy Kit](https://oekit.github.io)
+> Hertz Client 高层封装——服务发现/熔断/指数退避重试/弹性指标/OTel 透传/一致性哈希 + loadbalance
+> 当前版本：`v0.2.0` · module：`github.com/oekit/httpx` · org：[oekit = Open Easy Kit](https://oekit.github.io)
 
 ## 本仓包含
 `httpx/`、`loadbalance/`
