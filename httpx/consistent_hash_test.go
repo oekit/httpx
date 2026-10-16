@@ -63,7 +63,8 @@ func TestConsistentHash_Distribution(t *testing.T) {
 
 func TestConsistentHash_MinimalRemapOnAdd(t *testing.T) {
 	b := NewConsistentHashBalance()
-	before := []string{"10.0.0.1:8080", "10.0.0.2:8080", "10.0.0.3:8080"}
+	before := make([]string, 0, 4) // 预分配：后面会 append 新节点（prealloc）
+	before = append(before, "10.0.0.1:8080", "10.0.0.2:8080", "10.0.0.3:8080")
 	keys := testKeys(1000)
 	old := pickAll(b, before, keys)
 
@@ -182,7 +183,8 @@ func TestConsistentHash_Edges(t *testing.T) {
 
 func TestConsistentHash_ConcurrentPickRebuild(t *testing.T) {
 	b := NewConsistentHashBalance()
-	base := []string{"10.0.0.1:8080", "10.0.0.2:8080", "10.0.0.3:8080"}
+	base := make([]string, 0, 4) // 预分配：后面会 append 新节点（prealloc）
+	base = append(base, "10.0.0.1:8080", "10.0.0.2:8080", "10.0.0.3:8080")
 	grown := append(base, "10.0.0.4:8080")
 
 	var wg sync.WaitGroup
@@ -190,7 +192,7 @@ func TestConsistentHash_ConcurrentPickRebuild(t *testing.T) {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			eps := base
+			var eps []string // 每轮循环必被重赋值，无初值（ineffassign）
 			for i := 0; i < 300; i++ {
 				if i%50 == 25 {
 					eps = grown // 模拟刷新期列表变化
