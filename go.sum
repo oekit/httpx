@@ -37,8 +37,8 @@ github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0
 github.com/kylelemons/godebug v1.1.0/go.mod h1:9/0rRGxNHcop5bhtWyNeEfOS8JIWk580+fNqagV/RAw=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq1c1nUAm88MOHcQC9l5mIlSMApZMrHA=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
-github.com/oekit/concurrency v0.1.5 h1:JWfLpx6Px9Z7OxgbfDJq44GrwMHxcQB5imlxGI6Zdlk=
-github.com/oekit/concurrency v0.1.5/go.mod h1:xk/LQF3CDJCp8nZfpWiNcA0Bckt3/xJRtvxQynlsxu0=
+github.com/oekit/concurrency v0.3.0 h1:lfruBLqWrIPDFzoMvAccObkE//XORe1IjaDDRyz+B9s=
+github.com/oekit/concurrency v0.3.0/go.mod h1:x6fIjMPnTvbHQRXEXvoz9fxh4CfSSxJwGZyJoIGr4II=
 github.com/oekit/core v0.3.3 h1:g4pW/pQ7JCbNma4nYpOPk3lqozUAYx9huuHZuFU11/Q=
 github.com/oekit/core v0.3.3/go.mod h1:h4TQXENOhh2dXMKwnXbFDBVC8tybVyMwwuPYupOQlac=
 github.com/oekit/logx v0.1.9 h1:sCqL9oRN3loYhp7wFym2PxHwMYclugK/33CVhtCPGlI=
