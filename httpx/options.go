@@ -10,6 +10,8 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app/client"
 	hertzretry "github.com/cloudwego/hertz/pkg/app/client/retry"
+	"github.com/cloudwego/hertz/pkg/common/config"
+	"github.com/cloudwego/hertz/pkg/network"
 	"github.com/cloudwego/hertz/pkg/protocol"
 	prom "github.com/prometheus/client_golang/prometheus"
 	"github.com/sony/gobreaker"
@@ -57,6 +59,26 @@ func WithCookieJar(jar http.CookieJar) ClientOption {
 func WithTLSSkipVerify() ClientOption {
 	return func(c *Client) {
 		c.hzOpts = append(c.hzOpts, client.WithTLSConfig(&tls.Config{InsecureSkipVerify: true})) //nolint:gosec
+	}
+}
+
+// WithDialFunc 注入自定义拨号函数，透传至 Hertz client.WithDialFunc。
+// 典型用途是出站 SSRF 防护的拨号层拦截：在真正建连前校验 addr 解析出的
+// IP 是否落在内网/黑名单（URL 层字面量检查挡不住 DNS rebinding）。
+// dialers 可选，用于覆盖 Hertz 默认传输实现。
+func WithDialFunc(fn network.DialFunc, dialers ...network.Dialer) ClientOption {
+	return func(c *Client) {
+		c.hzOpts = append(c.hzOpts, client.WithDialFunc(fn, dialers...))
+	}
+}
+
+// WithHertzOption 透传任意 Hertz client 配置项（逃生舱）。
+// 优先使用语义化选项（WithTimeout/WithDialFunc/WithRetryConfig 等）；
+// 仅当某项 Hertz 能力尚未封装时使用，按传入顺序追加到
+// client.NewClient 的选项列表尾部。
+func WithHertzOption(opts ...config.ClientOption) ClientOption {
+	return func(c *Client) {
+		c.hzOpts = append(c.hzOpts, opts...)
 	}
 }
 
