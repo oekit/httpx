@@ -23,6 +23,8 @@ go get github.com/oekit/httpx@v0.2.0
 - `WithRetryConfig`：指数退避 + 抖动重试（Hertz 官方引擎，连接池感知）
 - `WithMetrics`：Prometheus 弹性指标（熔断/重试计数）
 - `WithTracePropagation`：OTel 链路透传
+- `WithDialFunc` / `WithHertzOption`：拨号层/原生 Hertz 选项透传（出站 SSRF 防护）
+- `DoDetail`：返回 status + 原始 body（2xx 也带 body，区别于 DoJSON）
 - 实例权重贯通：注册中心的权重配置真实生效于负载均衡
 
 ## 快速使用
@@ -34,6 +36,48 @@ c := httpx.NewClient("payment-svc", httpx.WithTimeout(5*time.Second))
 var out Result
 err := c.GetJSON(ctx, "/api/v1/pay", &out)
 ```
+
+需要原始响应（状态码 + body）时用 `DoDetail`：
+
+```go
+status, body, err := c.DoDetail(ctx, http.MethodPost, "/api/v1/pay", req)
+// 2xx: err == nil，body 为原始响应体
+// 非 2xx: status、body 仍有值，err 为 *ServiceError
+```
+
+## 出站 SSRF 防护套路
+
+调用方 URL 来自用户输入时（Webhook、头像拉取、开放平台回调），需要两层防线：
+
+1. **URL 层字面量检查**（请求前）：拒绝非 http(s) scheme、字面量内网 IP
+   （127.0.0.0/8、10.0.0.0/8、172.16.0.0/12、192.168.0.0/16、169.254.0.0/16、
+   ::1、fc00::/7 等）、`.local`/`.internal` 等内部主机名。
+2. **拨号层解析后 IP 检查**（建连时）：`WithDialFunc` 在真正建立 TCP 连接前
+   校验目标解析出的 IP——字面量检查通过的域名仍可能解析到内网（DNS rebinding：
+   第一次解析公网、第二次解析 127.0.0.1），必须以**建连瞬间**的解析结果为准。
+
+```go
+c := httpx.NewClient("webhook",
+    httpx.WithDialFunc(func(addr string) (network.Conn, error) {
+        host, _, err := net.SplitHostPort(addr)
+        if err != nil {
+            return nil, err
+        }
+        ips, err := net.LookupIP(host) // 以本次解析结果为准
+        if err != nil {
+            return nil, err
+        }
+        for _, ip := range ips {
+            if isBlockedIP(ip) { // 内网/黑名单判定
+                return nil, fmt.Errorf("ssrf guard: blocked ip %s", ip)
+            }
+        }
+        return dialer.DialConnection(context.Background(), network.TCP, addr)
+    }),
+)
+```
+
+尚未封装的 Hertz 原生能力用 `WithHertzOption(opts ...config.ClientOption)` 逃生舱透传。
 
 ## 边界
 

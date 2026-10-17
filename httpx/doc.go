@@ -10,6 +10,8 @@
 //   - 指数退避重试
 //   - OpenTelemetry 追踪
 //   - 文件上传（multipart/form-data）
+//   - DoDetail：status + 原始 body（2xx 也返回）
+//   - WithDialFunc/WithHertzOption：拨号层拦截与 Hertz 原生选项透传（SSRF 防护）
 //
 // # 快速接入
 //
@@ -30,6 +32,17 @@
 //
 //	var result CreateUserResp
 //	err := client.PostJSON(ctx, "/api/users", req, &result)
+//
+// 需要状态码与原始响应体时用 DoDetail（2xx 也返回 body；非 2xx 额外返回
+// *ServiceError）：
+//
+//	status, body, err := client.DoDetail(ctx, http.MethodPost, "/api/users", req)
+//
+// # 出站 SSRF 防护
+//
+// 调用方 URL 来自用户输入时做两层检查：URL 层字面量拒绝内网 IP/主机名；
+// 拨号层用 WithDialFunc 在建连前校验解析后的 IP（防 DNS rebinding）。
+// 详见 README「出站 SSRF 防护套路」。
 //
 // # 监控集成
 //

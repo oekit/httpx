@@ -94,6 +94,50 @@ func (c *Client) DoRaw(ctx context.Context, method, path string, body any) ([]by
 	return append([]byte(nil), resp.Body()...), nil
 }
 
+// DoDetail 使用指定的 HTTP 方法发送请求，返回状态码与原始响应体。
+// 与 DoJSON/DoRaw 不同：2xx 也返回原始 body（DoJSON 只把 body 解到 out，
+// DoRaw 仅在成功时返回 body），非 2xx 同时返回 status、body 与
+// *ServiceError，调用方可自行判定如何处理响应内容。
+// 传输层失败时 status 为 0、body 为 nil。
+func (c *Client) DoDetail(ctx context.Context, method, path string, body any) (int, []byte, error) {
+	priority := GetPriority(ctx)
+	if c.priorityQueue != nil {
+		if !c.priorityQueue.Acquire(ctx, priority) {
+			return 0, nil, fmt.Errorf("%s: request cancelled due to priority queue", c.service)
+		}
+		defer c.priorityQueue.Release(priority)
+	}
+
+	fullURL := c.resolveEndpoint(path)
+
+	req, resp := protocol.AcquireRequest(), protocol.AcquireResponse()
+	defer protocol.ReleaseRequest(req)
+	defer protocol.ReleaseResponse(resp)
+
+	req.SetMethod(method)
+	req.SetRequestURI(fullURL)
+	c.applyAuth(req)
+
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, fmt.Errorf("%s: marshal body: %w", c.service, err)
+		}
+		req.SetBody(data)
+		req.Header.SetContentTypeBytes([]byte("application/json"))
+	}
+
+	if err := c.client.Do(ctx, req, resp); err != nil {
+		return 0, nil, fmt.Errorf("%s: request failed: %w", c.service, err)
+	}
+	status := resp.StatusCode()
+	raw := append([]byte(nil), resp.Body()...)
+	if err := c.handleResponse(resp, method+" "+path, nil); err != nil {
+		return status, raw, err
+	}
+	return status, raw, nil
+}
+
 // UploadFile 上传文件 (multipart/form-data)。
 func (c *Client) UploadFile(ctx context.Context, path, filePath, fieldName string, extraFields map[string]string, out any) error {
 	priority := GetPriority(ctx)
