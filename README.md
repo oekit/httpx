@@ -47,7 +47,8 @@ status, body, err := c.DoDetail(ctx, http.MethodPost, "/api/v1/pay", req)
 
 ## 出站 SSRF 防护套路
 
-调用方 URL 来自用户输入时（Webhook、头像拉取、开放平台回调），需要两层防线：
+调用方 URL 来自不受信输入时（用户配置的回调/推送地址、任意外链抓取、
+开放平台跳转等），需要两层防线：
 
 1. **URL 层字面量检查**（请求前）：拒绝非 http(s) scheme、字面量内网 IP
    （127.0.0.0/8、10.0.0.0/8、172.16.0.0/12、192.168.0.0/16、169.254.0.0/16、
@@ -57,7 +58,7 @@ status, body, err := c.DoDetail(ctx, http.MethodPost, "/api/v1/pay", req)
    第一次解析公网、第二次解析 127.0.0.1），必须以**建连瞬间**的解析结果为准。
 
 ```go
-c := httpx.NewClient("webhook",
+c := httpx.NewClient("user-callback",
     httpx.WithDialFunc(func(addr string) (network.Conn, error) {
         host, _, err := net.SplitHostPort(addr)
         if err != nil {

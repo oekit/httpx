@@ -40,7 +40,7 @@
 //
 // # 出站 SSRF 防护
 //
-// 调用方 URL 来自用户输入时做两层检查：URL 层字面量拒绝内网 IP/主机名；
+// 调用方 URL 来自不受信输入时做两层检查：URL 层字面量拒绝内网 IP/主机名；
 // 拨号层用 WithDialFunc 在建连前校验解析后的 IP（防 DNS rebinding）。
 // 详见 README「出站 SSRF 防护套路」。
 //
