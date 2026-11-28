@@ -452,7 +452,7 @@ func TestEndpointManager(t *testing.T) {
 	m := NewEndpointManager(nil, nil, 0)
 
 	// 设置 endpoints
-	m.SetEndpoints([]string{"http://1.1.1.1", "http://2.2.2.2"})
+	m.SetNodes(NodesFromEndpoints([]string{"http://1.1.1.1", "http://2.2.2.2"}))
 
 	// 测试获取节点
 	nodes := m.GetNodes()
@@ -467,7 +467,7 @@ func TestEndpointManager(t *testing.T) {
 	}
 
 	// 测试单个 endpoint
-	m.SetEndpoints([]string{"http://3.3.3.3"})
+	m.SetNodes(NodesFromEndpoints([]string{"http://3.3.3.3"}))
 	if got := m.GetNodes(); len(got) != 1 {
 		t.Errorf("expected 1 node, got %d", len(got))
 	}

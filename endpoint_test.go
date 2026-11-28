@@ -114,7 +114,7 @@ func TestDoRaw_PathWithoutLeadingSlash_Live(t *testing.T) {
 func TestResolveEndpoint_Fallback_PathWithoutLeadingSlash(t *testing.T) {
 	// 无可用节点（空端点列表）⇒ Pick 失败 ⇒ 回退 baseURL
 	c := MustNewClient("v112-fb", WithBaseURL("http://h:8080"), WithEndpoints("http://stale:1"))
-	c.endpointManager.SetEndpoints(nil)
+	c.endpointManager.SetNodes(nil)
 	defer c.Close()
 	got, done, err := c.resolveEndpoint(context.Background(), "api/x")
 	if err != nil {
@@ -135,7 +135,7 @@ func TestResolveEndpoint_Fallback_PathWithoutLeadingSlash(t *testing.T) {
 // 无实例降级或告警。有 baseURL 时仍保持历史回退行为（见上一用例）。
 func TestResolveEndpoint_NoAvailableWithoutBaseURL(t *testing.T) {
 	c := MustNewClient("v276-nonodes", WithEndpoints("http://10.0.0.1:8080"))
-	c.endpointManager.SetEndpoints(nil) // 无可用节点 ⇒ Pick 返回 ErrNoAvailable
+	c.endpointManager.SetNodes(nil) // 无可用节点 ⇒ Pick 返回 ErrNoAvailable
 	defer c.Close()
 
 	fullURL, done, err := c.resolveEndpoint(context.Background(), "api/x")
