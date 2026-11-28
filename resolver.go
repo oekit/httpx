@@ -209,11 +209,6 @@ func (m *EndpointManager) GetNodes() []loadbalance.Node {
 	return out
 }
 
-// SetEndpoints 设置静态端点列表（等权合成，停止动态刷新语义不变）。
-func (m *EndpointManager) SetEndpoints(endpoints []string) {
-	m.SetNodes(NodesFromEndpoints(endpoints))
-}
-
 // SetNodes 直接设置节点快照。
 // 存储前对入参做防御性拷贝（#166）：调用方后续修改入参切片不会写穿管理器
 // 视图；WithRefreshInterval 迁移节点（m.SetNodes(old.GetNodes())）时新旧

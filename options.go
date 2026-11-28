@@ -576,7 +576,7 @@ func WithEndpoints(endpoints ...string) ClientOption {
 		if c.endpointManager == nil {
 			c.endpointManager = c.newEndpointManager(nil, 0)
 		}
-		c.endpointManager.SetEndpoints(endpoints)
+		c.endpointManager.SetNodes(NodesFromEndpoints(endpoints))
 	}
 }
 
