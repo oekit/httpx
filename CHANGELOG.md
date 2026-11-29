@@ -1,4 +1,4 @@
-## [Unreleased]
+## [v0.16.0] — 2026-11-30
 
 - **BREAKING**（refactor）：熔断双引擎合一——删除 sony/gobreaker 依赖，`WithCircuitBreaker` 统一挂载矩阵规范引擎 concurrency/breaker（审计发现：2026-11-28 治理审计「双引擎」项）。签名从 `WithCircuitBreaker(name string, settings gobreaker.Settings)` 改为 `WithCircuitBreaker(brk breaker.Breaker)`——熔断器实例由调用方构造并持有（`breaker.NewBreaker(name, opts...)` / `GetBreaker`），httpx 不再内置第二套熔断实现。迁移对照：
 
