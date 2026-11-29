@@ -39,7 +39,7 @@ func TestJoinEndpoint(t *testing.T) {
 func TestResolveEndpoint_PathWithoutLeadingSlash(t *testing.T) {
 	t.Run("baseURL", func(t *testing.T) {
 		c := MustNewClient("v112", WithBaseURL("http://h:8080/"))
-		defer c.Close()
+		defer c.Close(context.Background())
 		got, _, err := c.resolveEndpoint(context.Background(), "api/x")
 		if err != nil {
 			t.Fatalf("resolveEndpoint: %v", err)
@@ -50,7 +50,7 @@ func TestResolveEndpoint_PathWithoutLeadingSlash(t *testing.T) {
 	})
 	t.Run("baseURL-trailing-slash", func(t *testing.T) {
 		c := MustNewClient("v112", WithBaseURL("http://h:8080"))
-		defer c.Close()
+		defer c.Close(context.Background())
 		got, _, err := c.resolveEndpoint(context.Background(), "api/x")
 		if err != nil {
 			t.Fatalf("resolveEndpoint: %v", err)
@@ -61,7 +61,7 @@ func TestResolveEndpoint_PathWithoutLeadingSlash(t *testing.T) {
 	})
 	t.Run("static-endpoint", func(t *testing.T) {
 		c := MustNewClient("v112", WithEndpoints("http://h:8080"))
-		defer c.Close()
+		defer c.Close(context.Background())
 		got, _, err := c.resolveEndpoint(context.Background(), "api/x")
 		if err != nil {
 			t.Fatalf("resolveEndpoint: %v", err)
@@ -72,7 +72,7 @@ func TestResolveEndpoint_PathWithoutLeadingSlash(t *testing.T) {
 	})
 	t.Run("absolute-path-unchanged", func(t *testing.T) {
 		c := MustNewClient("v112", WithBaseURL("http://h:8080"))
-		defer c.Close()
+		defer c.Close(context.Background())
 		got, _, err := c.resolveEndpoint(context.Background(), "/api/x?k=v")
 		if err != nil {
 			t.Fatalf("resolveEndpoint: %v", err)
@@ -95,7 +95,7 @@ func TestDoRaw_PathWithoutLeadingSlash_Live(t *testing.T) {
 	defer srv.Close()
 
 	c := MustNewClient("v112-live", WithBaseURL(srv.URL))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	body, err := c.DoRaw(context.Background(), http.MethodGet, "no-slash", nil)
 	if err != nil {
@@ -115,7 +115,7 @@ func TestResolveEndpoint_Fallback_PathWithoutLeadingSlash(t *testing.T) {
 	// 无可用节点（空端点列表）⇒ Pick 失败 ⇒ 回退 baseURL
 	c := MustNewClient("v112-fb", WithBaseURL("http://h:8080"), WithEndpoints("http://stale:1"))
 	c.endpointManager.SetNodes(nil)
-	defer c.Close()
+	defer c.Close(context.Background())
 	got, done, err := c.resolveEndpoint(context.Background(), "api/x")
 	if err != nil {
 		t.Fatalf("fallback resolveEndpoint must not error: %v", err)
@@ -136,7 +136,7 @@ func TestResolveEndpoint_Fallback_PathWithoutLeadingSlash(t *testing.T) {
 func TestResolveEndpoint_NoAvailableWithoutBaseURL(t *testing.T) {
 	c := MustNewClient("v276-nonodes", WithEndpoints("http://10.0.0.1:8080"))
 	c.endpointManager.SetNodes(nil) // 无可用节点 ⇒ Pick 返回 ErrNoAvailable
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	fullURL, done, err := c.resolveEndpoint(context.Background(), "api/x")
 	if err == nil {
@@ -221,7 +221,7 @@ func TestEndpointManager_SetNodes_NilAndEmpty(t *testing.T) {
 // 任意一侧返回值都会串到另一侧。
 func TestWithRefreshInterval_NoSharedArray(t *testing.T) {
 	c := MustNewClient("svc", WithEndpoints("http://10.0.0.1:8080"))
-	defer c.Close()
+	defer c.Close(context.Background())
 	old := c.endpointManager
 
 	// 重新应用 option（与 NewClient 期组合完全同一路径）：替换 manager 并

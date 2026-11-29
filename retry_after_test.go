@@ -42,7 +42,7 @@ func TestRetry_DefaultPredicateStatusMatrix(t *testing.T) {
 				WithBaseURL(srv.URL),
 				WithRetryConfig(2, time.Millisecond, 10*time.Millisecond, 0),
 			)
-			t.Cleanup(c.Close)
+			t.Cleanup(func() { c.Close(context.Background()) })
 
 			_ = c.GetJSON(context.Background(), "/x", nil)
 			if got := hits.Load(); got != tc.wantHits {
@@ -67,7 +67,7 @@ func TestRetry_429StillGatedByIdempotentMethod(t *testing.T) {
 		WithBaseURL(srv.URL),
 		WithRetryConfig(3, time.Millisecond, 10*time.Millisecond, 0),
 	)
-	t.Cleanup(c.Close)
+	t.Cleanup(func() { c.Close(context.Background()) })
 
 	_ = c.PostJSON(context.Background(), "/x", map[string]any{"a": 1}, nil)
 	if got := hits.Load(); got != 1 {
@@ -100,7 +100,7 @@ func TestRetry_RetryAfterOverridesBackoff(t *testing.T) {
 			WithBaseURL(srv.URL),
 			WithRetryConfig(3, 300*time.Millisecond, 10*time.Second, 0),
 		)
-		t.Cleanup(c.Close)
+		t.Cleanup(func() { c.Close(context.Background()) })
 
 		var out map[string]any
 		start := time.Now()
@@ -133,7 +133,7 @@ func TestRetry_RetryAfterOverridesBackoff(t *testing.T) {
 			WithBaseURL(srv.URL),
 			WithRetryConfig(3, 50*time.Millisecond, 10*time.Second, 0),
 		)
-		t.Cleanup(c.Close)
+		t.Cleanup(func() { c.Close(context.Background()) })
 
 		var out map[string]any
 		start := time.Now()
@@ -232,7 +232,7 @@ func TestRetry_WithoutRetryAfterFallsBackToBackoff(t *testing.T) {
 		WithBaseURL(srv.URL),
 		WithRetryConfig(3, 5*time.Millisecond, 50*time.Millisecond, 0),
 	)
-	t.Cleanup(c.Close)
+	t.Cleanup(func() { c.Close(context.Background()) })
 
 	var out map[string]any
 	if err := c.GetJSON(context.Background(), "/x", &out); err != nil {

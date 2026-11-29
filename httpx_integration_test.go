@@ -57,7 +57,7 @@ func jsonServer(t *testing.T, status int, body string) (url string, requests <-c
 func TestGetJSON_HappyPath(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusOK, `{"name":"alice","age":30}`)
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 	var got map[string]any
 	if err := c.GetJSON(context.Background(), "/users/1", &got); err != nil {
 		t.Fatalf("GetJSON: %v", err)
@@ -70,7 +70,7 @@ func TestGetJSON_HappyPath(t *testing.T) {
 func TestGetJSON_4xxError(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusNotFound, `{"error":"not found"}`)
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 	var got map[string]any
 	err := c.GetJSON(context.Background(), "/missing", &got)
 	if err == nil {
@@ -88,7 +88,7 @@ func TestGetJSON_4xxError(t *testing.T) {
 func TestGetJSON_5xxError(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusInternalServerError, `{"error":"boom"}`)
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 	var got map[string]any
 	err := c.GetJSON(context.Background(), "/explode", &got)
 	if err == nil {
@@ -110,7 +110,7 @@ func TestGetJSON_TruncatesLargeErrorBody(t *testing.T) {
 	}
 	srvURL, _ := jsonServer(t, http.StatusBadRequest, string(big))
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 	err := c.GetJSON(context.Background(), "/big", nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
@@ -123,7 +123,7 @@ func TestGetJSON_TruncatesLargeErrorBody(t *testing.T) {
 func TestPostJSON_HappyPath(t *testing.T) {
 	srvURL, requests := jsonServer(t, http.StatusOK, `{"id":42}`)
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 	var got map[string]any
 	body := map[string]any{"name": "alice", "age": 30}
 	if err := c.PostJSON(context.Background(), "/items", body, &got); err != nil {
@@ -152,7 +152,7 @@ func TestPostJSON_HappyPath(t *testing.T) {
 func TestPostJSON_5xxError(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusServiceUnavailable, "down")
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 	err := c.PostJSON(context.Background(), "/x", nil, nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
@@ -169,7 +169,7 @@ func TestPostJSON_5xxError(t *testing.T) {
 func TestDoJSON_PutMethod(t *testing.T) {
 	srvURL, requests := jsonServer(t, http.StatusOK, `{"updated":true}`)
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 	var got map[string]any
 	body := map[string]any{"key": "value"}
 	if err := c.DoJSON(context.Background(), http.MethodPut, "/items/1", body, &got); err != nil {
@@ -191,7 +191,7 @@ func TestDoJSON_PutMethod(t *testing.T) {
 func TestDoJSON_NilBody(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusOK, `{}`)
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 	var got map[string]any
 	if err := c.DoJSON(context.Background(), http.MethodGet, "/no-body", nil, &got); err != nil {
 		t.Fatalf("DoJSON with nil body: %v", err)
@@ -201,7 +201,7 @@ func TestDoJSON_NilBody(t *testing.T) {
 func TestDoRaw_ReturnsRawBytes(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusOK, `plain text body`)
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 	got, err := c.DoRaw(context.Background(), http.MethodGet, "/raw", nil)
 	if err != nil {
 		t.Fatalf("DoRaw: %v", err)
@@ -214,7 +214,7 @@ func TestDoRaw_ReturnsRawBytes(t *testing.T) {
 func TestDoRaw_5xxError(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusInternalServerError, "fail")
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 	_, err := c.DoRaw(context.Background(), http.MethodGet, "/x", nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
@@ -224,7 +224,7 @@ func TestDoRaw_5xxError(t *testing.T) {
 func TestBearerToken_PropagatesToRequest(t *testing.T) {
 	srvURL, requests := jsonServer(t, http.StatusOK, `{}`)
 	c := MustNewClient("test", WithBaseURL(srvURL), WithBearerToken("secret-token-123"))
-	defer c.Close()
+	defer c.Close(context.Background())
 	if err := c.GetJSON(context.Background(), "/auth", nil); err != nil {
 		t.Fatalf("GetJSON: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestBearerToken_PropagatesToRequest(t *testing.T) {
 func TestBasicAuth_PropagatesToRequest(t *testing.T) {
 	srvURL, requests := jsonServer(t, http.StatusOK, `{}`)
 	c := MustNewClient("test", WithBaseURL(srvURL), WithBasicAuth("user", "pass"))
-	defer c.Close()
+	defer c.Close(context.Background())
 	if err := c.GetJSON(context.Background(), "/auth", nil); err != nil {
 		t.Fatalf("GetJSON: %v", err)
 	}
@@ -270,7 +270,7 @@ func TestTraceID_PropagatesToOutgoingRequest(t *testing.T) {
 			return nil
 		}),
 	)
-	defer c.Close()
+	defer c.Close(context.Background())
 	ctx := traceid.ContextWith(context.Background(), "trace-abc-001")
 	if err := c.GetJSON(ctx, "/traced", nil); err != nil {
 		t.Fatalf("GetJSON: %v", err)
@@ -295,7 +295,7 @@ func TestRetry_OnServerError(t *testing.T) {
 	t.Cleanup(srv.Close)
 	// maxAttempts=3 (1 + 2 retries), 走 Hertz 官方 retry 引擎
 	c := MustNewClient("test", WithBaseURL(srv.URL), WithRetryConfig(3, 10*time.Millisecond, 100*time.Millisecond, 5*time.Millisecond))
-	defer c.Close()
+	defer c.Close(context.Background())
 	err := c.GetJSON(context.Background(), "/retry", nil)
 	if err == nil {
 		t.Fatal("expected error after retries exhausted, got nil")
@@ -318,7 +318,7 @@ func TestRetry_DelayPolicyActive(t *testing.T) {
 	// 1 次重试,退避基数 80ms → 首档 2×initDelay = 160ms(≥60ms 即证退避非零;
 	// 抖动 [0,5ms) 叠加在计算值上)
 	c := MustNewClient("test", WithBaseURL(srv.URL), WithRetryConfig(2, 80*time.Millisecond, 500*time.Millisecond, 5*time.Millisecond))
-	defer c.Close()
+	defer c.Close(context.Background())
 	start := time.Now()
 	_ = c.GetJSON(context.Background(), "/retry-delay", nil)
 	elapsed := time.Since(start)
@@ -345,7 +345,7 @@ func TestRetry_StopsOnSuccess(t *testing.T) {
 	t.Cleanup(srv.Close)
 	// maxAttempts=4 (允许 3 次重试),2 次成功即可
 	c := MustNewClient("test", WithBaseURL(srv.URL), WithRetryConfig(4, 10*time.Millisecond, 100*time.Millisecond, 5*time.Millisecond))
-	defer c.Close()
+	defer c.Close(context.Background())
 	var got map[string]any
 	if err := c.GetJSON(context.Background(), "/retry-then-ok", &got); err != nil {
 		t.Fatalf("GetJSON: %v", err)
@@ -370,7 +370,7 @@ func TestCircuitBreaker_OpensOnConsecutiveFailures(t *testing.T) {
 		breaker.WithConsecutiveFailures(3),
 		breaker.WithForcePass(time.Hour), // open 态探活关到测试窗外，拒绝确定性
 	)))
-	defer c.Close()
+	defer c.Close(context.Background())
 	for i := 0; i < 3; i++ {
 		_ = c.GetJSON(context.Background(), "/cb", nil)
 	}
@@ -391,7 +391,7 @@ func TestMetrics_TargetLabel_AppearsInRegistry(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusOK, `{}`)
 	reg := prometheus.NewRegistry()
 	c := MustNewClient("test", WithBaseURL(srvURL), WithMetrics(reg, "ekit_test"), WithTarget("user-svc"))
-	defer c.Close()
+	defer c.Close(context.Background())
 	if err := c.GetJSON(context.Background(), "/m", nil); err != nil {
 		t.Fatalf("GetJSON: %v", err)
 	}
@@ -425,7 +425,7 @@ func TestMetrics_TargetLabel_DefaultsToDefault(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusOK, `{}`)
 	reg := prometheus.NewRegistry()
 	c := MustNewClient("test", WithBaseURL(srvURL), WithMetrics(reg, "ekit_test"))
-	defer c.Close()
+	defer c.Close(context.Background())
 	if err := c.GetJSON(context.Background(), "/m", nil); err != nil {
 		t.Fatalf("GetJSON: %v", err)
 	}
@@ -464,7 +464,7 @@ func TestResolveEndpoint_PicksAndConcatenates(t *testing.T) {
 	}
 	endpoint := "http://" + u.Hostname() + ":" + u.Port()
 	c := MustNewClient("test", WithEndpoints(endpoint))
-	defer c.Close()
+	defer c.Close(context.Background())
 	if err := c.GetJSON(context.Background(), "/api/v1/items", nil); err != nil {
 		t.Fatalf("GetJSON: %v", err)
 	}
@@ -478,7 +478,7 @@ func TestResolveEndpoint_PicksAndConcatenates(t *testing.T) {
 func TestResolveEndpoint_NoManager(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusOK, `{}`)
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 	if err := c.GetJSON(context.Background(), "/direct", nil); err != nil {
 		t.Fatalf("GetJSON: %v", err)
 	}
@@ -604,7 +604,7 @@ func TestRawDo_BaseURLAuthAndCookieJar(t *testing.T) {
 		WithBasicAuth("u1", "p1"),
 		WithCookieJar(jar),
 	)
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	// 第一跳：裸 Do 相对 URI + auth
 	req := &protocol.Request{}
@@ -699,7 +699,7 @@ func TestClient_Close_ReleasesIdleConnections(t *testing.T) {
 		t.Fatal("expected a pooled keep-alive connection before Close")
 	}
 
-	c.Close()
+	c.Close(context.Background())
 	// 底层 Hertz client 的空闲连接被主动关闭：服务端观察到 StateClosed
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) && countOpen() != 0 {
@@ -709,7 +709,7 @@ func TestClient_Close_ReleasesIdleConnections(t *testing.T) {
 		t.Fatalf("Close 后仍有 %d 条连接未释放（底层 Hertz client 未关闭）", got)
 	}
 
-	c.Close() // 幂等：重复 Close 不 panic
+	c.Close(context.Background()) // 幂等：重复 Close 不 panic
 }
 
 // TestUploadFile_UploadsFileContent 回归（#86，重报 #102）：UploadFile 必须读取本地文件
@@ -757,7 +757,7 @@ func TestUploadFile_UploadsFileContent(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	c := MustNewClient("test", WithBaseURL(srv.URL))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	var out map[string]any
 	if err := c.UploadFile(context.Background(), "/upload", filePath, "upload",
@@ -782,7 +782,7 @@ func TestUploadFile_UploadsFileContent(t *testing.T) {
 // （修复前不读文件，错误无从暴露）。
 func TestUploadFile_MissingFileError(t *testing.T) {
 	c := MustNewClient("test", WithBaseURL("http://127.0.0.1:1"))
-	defer c.Close()
+	defer c.Close(context.Background())
 	err := c.UploadFile(context.Background(), "/upload",
 		filepath.Join(t.TempDir(), "no-such-file.bin"), "upload", nil, nil)
 	if err == nil {
@@ -810,7 +810,7 @@ func TestWithStream_DisablesReadTimeout(t *testing.T) {
 
 	// 对照组：仅 WithTimeout(300ms)——慢响应被读超时掐断
 	strict := MustNewClient("test", WithBaseURL(srv.URL), WithTimeout(300*time.Millisecond))
-	defer strict.Close()
+	defer strict.Close(context.Background())
 	start := time.Now()
 	if _, err := strict.DoRaw(context.Background(), http.MethodGet, "/stream", nil); err == nil {
 		t.Fatal("expected read timeout for slow response without WithStream, got nil")
@@ -825,7 +825,7 @@ func TestWithStream_DisablesReadTimeout(t *testing.T) {
 		WithTimeout(300*time.Millisecond), // 拨号预算保留
 		WithStream(),                      // 读超时关闭（后置覆盖）
 	)
-	defer streaming.Close()
+	defer streaming.Close(context.Background())
 	got, err := streaming.DoRaw(context.Background(), http.MethodGet, "/stream", nil)
 	if err != nil {
 		t.Fatalf("WithStream 后慢响应仍被掐断: %v", err)
@@ -842,7 +842,7 @@ func TestWithStream_LeavesDialTimeoutIntact(t *testing.T) {
 		WithTimeout(2*time.Second),
 		WithStream(),
 	)
-	defer c.Close()
+	defer c.Close(context.Background())
 	opts := c.Hertz().GetOptions()
 	if got := opts.DialTimeout; got != 2*time.Second {
 		t.Errorf("DialTimeout = %v, want 2s（WithStream 不应动拨号超时）", got)

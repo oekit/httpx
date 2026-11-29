@@ -44,7 +44,7 @@ func TestWithDialFunc_UsedForConnections(t *testing.T) {
 			return nil, errors.New("blocked by dial guard")
 		}),
 	)
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	_, _, err := c.DoDetail(context.Background(), http.MethodGet, "/x", nil)
 	if err == nil {
@@ -73,7 +73,7 @@ func TestWithDialFunc_WithSafeDial_MutuallyExclusive(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := NewClient("svc-dial-conflict", tc.opts...)
 			if err == nil {
-				c.Close()
+				c.Close(context.Background())
 				t.Fatal("期望构造期报错（WithDialFunc 与 WithSafeDial 互斥），got nil")
 			}
 			if c != nil {
@@ -92,7 +92,7 @@ func TestWithDialFunc_WithSafeDial_MutuallyExclusive(t *testing.T) {
 // 冲突（最后一次为准），不得误报构造期错误。
 func TestWithDialFunc_WithSafeDial_SameOptionRepeatable(t *testing.T) {
 	c := MustNewClient("svc-dial-repeat", WithSafeDial(), WithSafeDial())
-	defer c.Close()
+	defer c.Close(context.Background())
 	if _, ok := c.dialer.(*tlsAwareDialer); !ok {
 		t.Fatalf("expected *tlsAwareDialer, got %T", c.dialer)
 	}
@@ -117,7 +117,7 @@ func TestWithHertzOption_EscapeHatch(t *testing.T) {
 func TestDoDetail_SuccessReturnsStatusAndRawBody(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusCreated, `{"id":7}`)
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	status, body, err := c.DoDetail(context.Background(), http.MethodPost, "/items", map[string]int{"n": 1})
 	if err != nil {
@@ -136,7 +136,7 @@ func TestDoDetail_SuccessReturnsStatusAndRawBody(t *testing.T) {
 func TestDoDetail_ErrorStillReturnsStatusAndBody(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusBadRequest, `{"error":"bad"}`)
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	status, body, err := c.DoDetail(context.Background(), http.MethodGet, "/bad", nil)
 	if err == nil {
@@ -166,7 +166,7 @@ func TestDoDetail_TransportError(t *testing.T) {
 			return nil, errors.New("dial refused")
 		}),
 	)
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	status, body, err := c.DoDetail(context.Background(), http.MethodGet, "/x", nil)
 	if err == nil {

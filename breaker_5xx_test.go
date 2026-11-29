@@ -27,7 +27,7 @@ func TestWithCircuitBreaker_5xxKeepsServiceErrorAndBody(t *testing.T) {
 
 	c := MustNewClient("v107", WithBaseURL(srv.URL),
 		WithCircuitBreaker(breaker.NewBreaker("v107")))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	var out map[string]any
 	err := c.DoJSON(context.Background(), http.MethodGet, "/500", nil, &out)
@@ -65,7 +65,7 @@ func TestWithCircuitBreaker_5xxStillTripsCircuit(t *testing.T) {
 			breaker.WithConsecutiveFailures(2),
 			breaker.WithForcePass(time.Hour),
 		)))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	ctx := context.Background()
 	for i := 0; i < 2; i++ {
@@ -127,7 +127,7 @@ func TestWithCircuitBreaker_CustomFailureClassification(t *testing.T) {
 
 	c := MustNewClient("v107-isok", WithBaseURL(srv.URL),
 		WithCircuitBreaker(neverFailBreaker{Breaker: breaker.NewBreaker("v107-isok")}))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
@@ -159,7 +159,7 @@ func TestRoundTripper_5xxStillTripsCircuitViaBridge(t *testing.T) {
 			breaker.WithConsecutiveFailures(1),
 			breaker.WithForcePass(time.Hour),
 		)))
-	defer rt.(*roundTripper).Close()
+	defer rt.(*roundTripper).Close(context.Background())
 
 	resp, err := rt.RoundTrip(httptest.NewRequest(http.MethodGet, srv.URL+"/500", nil))
 	if err != nil {
@@ -184,7 +184,7 @@ func TestRoundTripper_5xxStillTripsCircuitViaBridge(t *testing.T) {
 // panic 是「配置字符串触发进程死亡」（#83 同族契约）。
 func TestDoCodec_UnknownCodecReturnsError(t *testing.T) {
 	c := MustNewClient("v114", WithBaseURL("http://127.0.0.1:1"))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	var out map[string]any
 	err := c.DoCodec(context.Background(), "protobuf", http.MethodGet, "/x", nil, &out)
@@ -203,7 +203,7 @@ func TestDoCodec_UnknownCodecReturnsError(t *testing.T) {
 // 哨兵 ErrUnknownCodec 分流（errors.Is 单源判定，不再依赖文案匹配）。
 func TestDoCodec_UnknownCodecSentinel(t *testing.T) {
 	c := MustNewClient("v165", WithBaseURL("http://127.0.0.1:1"))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	var out map[string]any
 	err := c.DoCodec(context.Background(), "no-such-codec", http.MethodGet, "/x", nil, &out)

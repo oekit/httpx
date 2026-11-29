@@ -71,7 +71,7 @@ func TestClient_ResilienceMetrics(t *testing.T) {
 		WithMetrics(reg, ""),
 		WithRetryConfig(3, time.Millisecond, 5*time.Millisecond, time.Millisecond),
 	)
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	var out map[string]any
 	_ = c.GetJSON(context.Background(), "/boom", &out) // 3 次尝试全 500 → 熔断 trip
@@ -107,11 +107,11 @@ func TestClient_MetricsSharedAcrossClients(t *testing.T) {
 	c1 := MustNewClient("svc-x", WithMetrics(reg, ""), WithCircuitBreaker(breaker.NewBreaker("svc-x",
 		breaker.WithConsecutiveFailures(1),
 	)))
-	defer c1.Close()
+	defer c1.Close(context.Background())
 	c2 := MustNewClient("svc-y", WithMetrics(reg, ""), WithCircuitBreaker(breaker.NewBreaker("svc-y",
 		breaker.WithConsecutiveFailures(1),
 	)))
-	defer c2.Close()
+	defer c2.Close(context.Background())
 
 	if got := metricValue(t, reg, "http_client_breaker_state",
 		map[string]string{"service": "svc-x", "kind": "httpx"}); got != 0 {

@@ -43,7 +43,7 @@ func TestClientSelectorRoundRobin(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := MustNewClient("rr-svc", WithNNS("rr-svc", stub), WithSelector(sel))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	// 首刷是异步的：显式同步刷新一次，消除竞态
 	c.endpointManager.refreshNodes(context.Background())
@@ -103,7 +103,7 @@ func TestDoCodecRoundTrip(t *testing.T) {
 	defer srv.Close()
 
 	c := MustNewClient("codec-svc", WithBaseURL(srv.URL))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	var out map[string]int
 	if err := c.DoCodec(context.Background(), codec.DefaultName, http.MethodPost, "/", map[string]int{"ping": 2}, &out); err != nil {
@@ -132,7 +132,7 @@ func TestSelectorFallbackToBaseURL(t *testing.T) {
 	stub := &stubNNSClient{instances: []registry.Instance{}} // GetInstances 返回空但不报错
 	sel, _ := loadbalance.NewSelector("roundrobin")
 	c := MustNewClient("fb-svc", WithBaseURL(srv.URL), WithNNS("fb-svc", stub), WithSelector(sel))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	status, _, err := c.DoDetail(context.Background(), http.MethodGet, "/", nil)
 	// 实例列表为空时 NNSResolver.ResolveInstances 返回错误 → 刷新保留缓存 →
