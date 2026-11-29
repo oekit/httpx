@@ -41,8 +41,8 @@ github.com/oekit/concurrency v0.42.0 h1:5iSV+rdUIdZ1+JkMgx/eUBY+Lf3fkA66ZeDvw2hF
 github.com/oekit/concurrency v0.42.0/go.mod h1:Kv+HC9reahI5Mz8zMddanXbnKL86DtdEJPdESjyey4k=
 github.com/oekit/core v0.20.0 h1:mnjnrKVWAws8KIkzwwZ+IEj7Evg8Tu5b/KPRBYJpPag=
 github.com/oekit/core v0.20.0/go.mod h1:ZP8x4VHUUVyJ/PKpo4qeEwqAaxrJTxXd+VJwooHDmc8=
-github.com/oekit/logx v0.13.0 h1:SSX7DCTvy1DZxRwYXfcKSuPFE5mGfOSWc5nCQNRy1mc=
-github.com/oekit/logx v0.13.0/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
+github.com/oekit/logx v0.14.0 h1:zh89R4SPLFLQOeyyiI2hduQv8QT6DKNYchynzOfDxuQ=
+github.com/oekit/logx v0.14.0/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
 github.com/oekit/metrics v0.4.3 h1:DVrZ4tf6FP0bGu1ujIZq0jolI4pGTtHsTfC7WvEOesk=
 github.com/oekit/metrics v0.4.3/go.mod h1:IDug39TGwk/ZcjU47id2Ng4ny5BR6LVKbDvb6Lx5FQI=
 github.com/oekit/pkg v0.65.0 h1:MP6N29c9tRJudn1HuOzKg0oNWIkMmqr3PLw4IhuJERk=
