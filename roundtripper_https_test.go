@@ -36,7 +36,7 @@ func passThroughDial(addr string) (network.Conn, error) {
 func closeBridge(t *testing.T, client *http.Client) {
 	t.Helper()
 	if rt, ok := client.Transport.(*roundTripper); ok {
-		rt.Close()
+		rt.Close(context.Background())
 	}
 }
 

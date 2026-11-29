@@ -40,7 +40,7 @@ func TestEmptyBodySuccessSkipsUnmarshal(t *testing.T) {
 
 	t.Run("204 DoJSON 保持零值", func(t *testing.T) {
 		c := MustNewClient("empty-204", WithBaseURL(srv.URL))
-		t.Cleanup(c.Close)
+		t.Cleanup(func() { c.Close(context.Background()) })
 		var out map[string]any
 		if err := c.GetJSON(context.Background(), "/204", &out); err != nil {
 			t.Fatalf("204 + out 非 nil: %v, want nil（空体成功不得判 unmarshal 错）", err)
@@ -52,7 +52,7 @@ func TestEmptyBodySuccessSkipsUnmarshal(t *testing.T) {
 
 	t.Run("200 空 body DoJSON 保持零值", func(t *testing.T) {
 		c := MustNewClient("empty-200", WithBaseURL(srv.URL))
-		t.Cleanup(c.Close)
+		t.Cleanup(func() { c.Close(context.Background()) })
 		var out map[string]any
 		if err := c.GetJSON(context.Background(), "/empty200", &out); err != nil {
 			t.Fatalf("200 空 body + out 非 nil: %v, want nil", err)
@@ -64,7 +64,7 @@ func TestEmptyBodySuccessSkipsUnmarshal(t *testing.T) {
 
 	t.Run("204 UploadBytes 走 cd=nil 分支", func(t *testing.T) {
 		c := MustNewClient("empty-upload", WithBaseURL(srv.URL))
-		t.Cleanup(c.Close)
+		t.Cleanup(func() { c.Close(context.Background()) })
 		var out map[string]any
 		if err := c.UploadBytes(context.Background(), "/204", nil, "file", "f.txt", nil, &out); err != nil {
 			t.Fatalf("204 空体上传 + out 非 nil: %v, want nil", err)
@@ -76,7 +76,7 @@ func TestEmptyBodySuccessSkipsUnmarshal(t *testing.T) {
 
 	t.Run("204 DoDetail 返回状态与空体", func(t *testing.T) {
 		c := MustNewClient("empty-detail", WithBaseURL(srv.URL))
-		t.Cleanup(c.Close)
+		t.Cleanup(func() { c.Close(context.Background()) })
 		status, body, err := c.DoDetail(context.Background(), http.MethodDelete, "/204", nil)
 		if err != nil {
 			t.Fatalf("DoDetail 204: %v, want nil", err)
@@ -92,7 +92,7 @@ func TestEmptyBodySuccessSkipsUnmarshal(t *testing.T) {
 	t.Run("非空非法 body 仍判 unmarshal 错", func(t *testing.T) {
 		// 钉住修复面只到「空体」：非空但不是合法 JSON 依旧是解码错误
 		c := MustNewClient("bad-json", WithBaseURL(srv.URL))
-		t.Cleanup(c.Close)
+		t.Cleanup(func() { c.Close(context.Background()) })
 		var out map[string]any
 		err := c.GetJSON(context.Background(), "/badjson", &out)
 		if err == nil || !strings.Contains(err.Error(), "unmarshal response") {
@@ -102,7 +102,7 @@ func TestEmptyBodySuccessSkipsUnmarshal(t *testing.T) {
 
 	t.Run("合法 body 照常反序列化", func(t *testing.T) {
 		c := MustNewClient("good-json", WithBaseURL(srv.URL))
-		t.Cleanup(c.Close)
+		t.Cleanup(func() { c.Close(context.Background()) })
 		var out map[string]any
 		if err := c.GetJSON(context.Background(), "/goodjson", &out); err != nil {
 			t.Fatalf("GetJSON: %v", err)

@@ -36,7 +36,7 @@ func TestCookieJar_DoesNotOverrideCallerCookie(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := MustNewClient("v113", WithBaseURL(srv.URL), WithCookieJar(jar))
-	defer c.Close()
+	defer c.Close(context.Background())
 	ctx := context.Background()
 
 	// 第一跳：服务端下发 sid/other，base 中间件回收进 jar

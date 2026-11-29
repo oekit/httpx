@@ -207,7 +207,7 @@ func TestWithRetryConfig_ConstructValidation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("合法参数构造失败: %v", err)
 			}
-			c.Close()
+			c.Close(context.Background())
 		}
 	})
 }
@@ -233,7 +233,7 @@ func TestRetry_BackoffInterruptibleByContext(t *testing.T) {
 		WithBaseURL(srv.URL),
 		WithRetryConfig(3, time.Second, 10*time.Second, 0),
 	)
-	t.Cleanup(c.Close)
+	t.Cleanup(func() { c.Close(context.Background()) })
 
 	start := time.Now()
 	err := c.GetJSON(ctx, "/x", nil)

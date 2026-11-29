@@ -70,7 +70,7 @@ func TestMetricsMiddleware_InFlightTargetSwitch_KeepsSeriesPaired(t *testing.T) 
 
 	c := MustNewClient("switch-svc", WithBaseURL(srv.URL),
 		WithMetrics(reg, "switchprobe"), WithTarget("old-target"))
-	t.Cleanup(c.Close)
+	t.Cleanup(func() { c.Close(context.Background()) })
 
 	// 请求卡在 handler 里 = 确定处于 in-flight 窗口，此刻切换 target
 	done := make(chan error, 1)
@@ -111,7 +111,7 @@ func TestMetricsMiddleware_InFlightTargetSwitch_KeepsSeriesPaired(t *testing.T) 
 func TestMetricsMiddleware_PanicStillPairsInFlight(t *testing.T) {
 	reg := prom.NewRegistry()
 	c := MustNewClient("panic-svc", WithMetrics(reg, "panicprobe"))
-	t.Cleanup(c.Close)
+	t.Cleanup(func() { c.Close(context.Background()) })
 
 	if len(c.mw) == 0 {
 		t.Fatal("metrics middleware not registered")

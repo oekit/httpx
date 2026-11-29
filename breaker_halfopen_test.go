@@ -72,7 +72,7 @@ func TestWithCircuitBreaker_HalfOpenProbeExhaustedIsCircuitOpen(t *testing.T) {
 		)),
 		WithMetrics(reg, ""),
 	)
-	t.Cleanup(c.Close)
+	t.Cleanup(func() { c.Close(context.Background()) })
 
 	// 1) 一次 500 → 熔断打开
 	var out map[string]any

@@ -1,6 +1,8 @@
 package httpx
 
 import (
+	"context"
+
 	"testing"
 	"time"
 
@@ -14,7 +16,7 @@ import (
 func TestRequestDurationBucketsCoverDefaultTimeout(t *testing.T) {
 	reg := prom.NewRegistry()
 	c := MustNewClient("bucket-svc", WithMetrics(reg, ""))
-	t.Cleanup(c.Close)
+	t.Cleanup(func() { c.Close(context.Background()) })
 
 	// 直方图子样本在首次 Observe 时才创建；25s 落在 (10s, 30s] 区间——
 	// 缺省 DefBuckets 形态下它只能进 +Inf，本断言正是要钉住它有有限归属桶。

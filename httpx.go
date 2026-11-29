@@ -48,6 +48,7 @@ type Client struct {
 	staticEndpoints        bool         // WithEndpoints 是否装配过（与动态 resolver 互斥判定，#89）
 	dialMode               dialMode     // 拨号装配来源（WithDialFunc/WithSafeDial 互斥判定，#276）
 	constructErr           error        // 构造期配置冲突（首个生效），NewClient 汇总返回（#83）
+	closeOnce              sync.Once    // Close 防重入（仓规「Close + sync.Once」守卫落在组件自身方法体）
 }
 
 // dialMode 记录拨号装配来源（#276）：WithDialFunc 与 WithSafeDial 互斥。
@@ -250,14 +251,21 @@ func (c *Client) setConstructErr(err error) {
 // 说明：钉住的 hertz v0.10.6 *client.Client 没有 Close() error，可用的
 // 释放口是 CloseIdleConnections()——关闭全部 hostClient 的空闲连接后，
 // hertz 的连接清理协程按 ShouldRemove 逐个回收 hostClient 并退出。
-// Close 幂等，可安全重复调用。
-func (c *Client) Close() {
-	if c.endpointManager != nil {
-		c.endpointManager.Stop()
-	}
-	if c.client != nil {
-		c.client.CloseIdleConnections()
-	}
+// Close 幂等（sync.Once），可安全重复调用。
+//
+// 签名即仓规「Close(ctx) error」单入口（2026-11-28 治理波 B1 契约燃尽）：
+// ctx 暂不参与有界化——本方法只停刷新循环 + 关空闲连接，两步均无阻塞等待
+// 窗口（hertz 无连接排空 API），错误恒 nil。
+func (c *Client) Close(_ context.Context) error {
+	c.closeOnce.Do(func() {
+		if c.endpointManager != nil {
+			c.endpointManager.Stop()
+		}
+		if c.client != nil {
+			c.client.CloseIdleConnections()
+		}
+	})
+	return nil
 }
 
 func (c *Client) targetLabel() string {

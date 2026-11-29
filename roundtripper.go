@@ -2,11 +2,13 @@ package httpx
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/cloudwego/hertz/pkg/protocol"
 	errors "github.com/oekit/pkg/errors"
@@ -41,7 +43,8 @@ import (
 //     Proxy-*）与 Host/Content-Length 不透传（由目标端点与 body 长度决定），
 //     其余请求头全量透传；响应头全量回填。
 type roundTripper struct {
-	c *Client
+	c         *Client
+	closeOnce sync.Once // Close 防重入（仓规「Close + sync.Once」守卫落在组件自身方法体）
 }
 
 // NewRoundTripper 把 httpx Client 装进标准 http.RoundTripper（#8）。
@@ -74,8 +77,14 @@ func StdClient(service string, opts ...ClientOption) *http.Client {
 
 // Close 释放底层资源（EndpointManager 停止等）。经 StdClient 使用时无需调用
 // （进程生命周期与 client 一致）；长生命周期场景自行管理。
-func (rt *roundTripper) Close() {
-	rt.c.Close()
+//
+// 签名即仓规「Close(ctx) error」（2026-11-28 治理波 B1 契约燃尽）：幂等经组件
+// 自身 sync.Once（底层 Client.Close 亦 Once，行为与此前等价），错误透传底层
+// 关停结果（恒 nil）；ctx 透传底层 Close（其当前口径不参与有界化）。
+func (rt *roundTripper) Close(ctx context.Context) error {
+	var err error
+	rt.closeOnce.Do(func() { err = rt.c.Close(ctx) })
+	return err
 }
 
 // RoundTrip 实现 http.RoundTripper。

@@ -36,7 +36,7 @@ func TestRoundTripper_BasicRoundTrip(t *testing.T) {
 	defer srv.Close()
 
 	rt := NewRoundTripper("bridge-test", WithBaseURL(srv.URL))
-	defer rt.(*roundTripper).Close()
+	defer rt.(*roundTripper).Close(context.Background())
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
 		srv.URL+"/v1/token?grant=cc", strings.NewReader("payload"))
@@ -101,7 +101,7 @@ func TestRoundTripper_HopByHopSkipped(t *testing.T) {
 	defer srv.Close()
 
 	rt := NewRoundTripper("bridge-hop", WithBaseURL(srv.URL))
-	defer rt.(*roundTripper).Close()
+	defer rt.(*roundTripper).Close(context.Background())
 
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/", nil)
 	req.Header.Set("Connection", "close")
@@ -139,7 +139,7 @@ func TestRoundTripper_CircuitBreakerOpen(t *testing.T) {
 			breaker.WithConsecutiveFailures(1),
 			breaker.WithForcePass(time.Hour), // open 态探活关到测试窗外
 		)))
-	defer rt.(*roundTripper).Close()
+	defer rt.(*roundTripper).Close(context.Background())
 
 	newReq := func() *http.Request {
 		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/", nil)
@@ -290,7 +290,7 @@ func TestRoundTripper_BreakerKeepsNon2xxResponse(t *testing.T) {
 
 	rt := NewRoundTripper("bridge-breaker-5xx", WithBaseURL(srv.URL),
 		WithCircuitBreaker(breaker.NewBreaker("bridge-breaker-5xx")))
-	defer rt.(*roundTripper).Close()
+	defer rt.(*roundTripper).Close(context.Background())
 
 	resp, err := rt.RoundTrip(httptest.NewRequest(http.MethodGet, srv.URL+"/500", nil))
 	if err != nil {

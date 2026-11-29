@@ -328,7 +328,7 @@ func TestWithCircuitBreaker_UserStateChangeHandlerFires(t *testing.T) {
 			stateChanged.Store(true)
 		}))
 	c := MustNewClient("test", WithBaseURL(srv.URL), WithCircuitBreaker(brk))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	var out map[string]any
 	_ = c.GetJSON(context.Background(), "/x", &out) // 500 计一次失败 → 触发 closed→open
@@ -505,7 +505,7 @@ func TestWithEndpoints(t *testing.T) {
 
 func TestClient_Close(t *testing.T) {
 	c := MustNewClient("test", WithEndpoints("http://1.1.1.1"))
-	c.Close()
+	c.Close(context.Background())
 	// 不应该 panic
 }
 
@@ -518,7 +518,7 @@ func TestWithTimeout_NonPositiveRejected(t *testing.T) {
 		c, err := NewClient("svc", WithTimeout(d))
 		if err == nil {
 			if c != nil {
-				c.Close()
+				c.Close(context.Background())
 			}
 			t.Errorf("WithTimeout(%v) = nil error, want construct error (#169)", d)
 			continue
@@ -542,7 +542,7 @@ func TestWithTimeout_NonPositiveRejected(t *testing.T) {
 // TestWithTimeout_PositiveStillAccepted 钉住 #169 不误伤：正值照常生效。
 func TestWithTimeout_PositiveStillAccepted(t *testing.T) {
 	c := MustNewClient("svc", WithTimeout(5*time.Second))
-	defer c.Close()
+	defer c.Close(context.Background())
 	opts := c.Hertz().GetOptions()
 	if opts.DialTimeout != 5*time.Second || opts.ReadTimeout != 5*time.Second {
 		t.Errorf("dial=%v read=%v, want both 5s", opts.DialTimeout, opts.ReadTimeout)
@@ -563,7 +563,7 @@ func TestWithBaseURL_InvalidRejected(t *testing.T) {
 		c, err := NewClient("svc", WithBaseURL(u))
 		if err == nil {
 			if c != nil {
-				c.Close()
+				c.Close(context.Background())
 			}
 			t.Errorf("WithBaseURL(%q) = nil error, want construct error (#169)", u)
 			continue
@@ -579,11 +579,11 @@ func TestWithBaseURL_InvalidRejected(t *testing.T) {
 		t.Errorf("WithBaseURL(\"\") = %v, want nil（空是显式无 baseURL）", err)
 	}
 	if c != nil {
-		c.Close()
+		c.Close(context.Background())
 	}
 	// 合法值照常生效
 	c = MustNewClient("svc", WithBaseURL("http://example.com:8080/base"))
-	defer c.Close()
+	defer c.Close(context.Background())
 	if c.baseURL != "http://example.com:8080/base" {
 		t.Errorf("baseURL = %q, want unchanged", c.baseURL)
 	}

@@ -40,7 +40,7 @@ func fillPriorityQueue(t *testing.T, q *PriorityQueue) func() {
 func TestExecSkeleton_PriorityQueueFull_RejectsAllPaths(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusOK, `{}`)
 	c := MustNewClient("test", WithBaseURL(srvURL), WithPriorityQueue(1))
-	defer c.Close()
+	defer c.Close(context.Background())
 	release := fillPriorityQueue(t, c.priorityQueue)
 	defer release()
 
@@ -97,7 +97,7 @@ func (b *trackingBody) Close() error {
 func TestExecSkeleton_RoundTripGuardReject_ClosesBody(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusOK, `{}`)
 	c := MustNewClient("test", WithBaseURL(srvURL), WithPriorityQueue(1))
-	defer c.Close()
+	defer c.Close(context.Background())
 	// 占满容量 1 的队列：拒绝路径确定命中（Acquire 只在 ctx.Done 时返回 false）
 	release := fillPriorityQueue(t, c.priorityQueue)
 	defer release()
@@ -131,7 +131,7 @@ func TestExecSkeleton_RoundTripGuardReject_ClosesBody(t *testing.T) {
 func TestExecSkeleton_PermitReleasedOnErrorPaths(t *testing.T) {
 	srvURL, reqs := jsonServer(t, http.StatusOK, `{}`)
 	c := MustNewClient("test", WithBaseURL(srvURL), WithPriorityQueue(1))
-	defer c.Close()
+	defer c.Close(context.Background())
 	ctx := context.Background()
 
 	// marshal 失败：错误返回且许可释放（Len 回零），请求未发出
@@ -150,7 +150,7 @@ func TestExecSkeleton_PermitReleasedOnErrorPaths(t *testing.T) {
 	// 传输层失败：同样释放（后续同队列请求可正常准入）
 	blocker := MustNewClient("test", WithBaseURL(srvURL), WithPriorityQueue(1),
 		WithDialFunc(func(string) (network.Conn, error) { return nil, errors.New("dial refused") }))
-	defer blocker.Close()
+	defer blocker.Close(context.Background())
 	if _, _, err := blocker.DoDetail(ctx, http.MethodGet, "/x", nil); err == nil {
 		t.Fatal("expected transport error")
 	}
@@ -165,7 +165,7 @@ func TestExecSkeleton_PermitReleasedOnErrorPaths(t *testing.T) {
 func TestDoRaw_ErrorReturnsNilBody(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusInternalServerError, `{"error":"boom"}`)
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	raw, err := c.DoRaw(context.Background(), http.MethodGet, "/x", nil)
 	if err == nil {
@@ -219,7 +219,7 @@ func TestUploadBytes_FormShapeAndErrorAction(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	c := MustNewClient("test", WithBaseURL(srvURL))
-	defer c.Close()
+	defer c.Close(context.Background())
 	if err := c.UploadBytes(context.Background(), "/upload", []byte("hello-bytes"), "upload", "a.txt", map[string]string{"note": "hi"}, nil); err != nil {
 		t.Fatalf("UploadBytes: %v", err)
 	}
@@ -232,7 +232,7 @@ func TestUploadBytes_FormShapeAndErrorAction(t *testing.T) {
 	// 非 2xx：Action 文案 "UPLOAD /upload"
 	errSrv, _ := jsonServer(t, http.StatusForbidden, `{"error":"no"}`)
 	cErr := MustNewClient("test", WithBaseURL(errSrv))
-	defer cErr.Close()
+	defer cErr.Close(context.Background())
 	err := cErr.UploadBytes(context.Background(), "/upload", []byte("x"), "upload", "a.txt", nil, nil)
 	var svcErr *ServiceError
 	if !errors.As(err, &svcErr) || svcErr.Action != "UPLOAD /upload" || svcErr.Code != 403 {
@@ -292,7 +292,7 @@ func newRecordingClient(t *testing.T, srvURL string, extra ...ClientOption) (*Cl
 	stub := &stubNNSClient{instances: []registry.Instance{{IP: "127.0.0.1", Port: port}}}
 	opts := append([]ClientOption{WithNNS("rec-svc", stub), WithSelector(rs)}, extra...)
 	c := MustNewClient("rec-svc", opts...)
-	t.Cleanup(c.Close)
+	t.Cleanup(func() { c.Close(context.Background()) })
 	// 等首轮刷新把节点灌进来（构造后立即刷新一次）
 	deadline := time.Now().Add(2 * time.Second)
 	for len(c.endpointManager.GetNodes()) == 0 {
@@ -427,7 +427,7 @@ func TestExecSkeleton_LbDoneCalledOnBuildBodyError_AllEntries(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c, rs := newRecordingClient(t, srvURL)
-			t.Cleanup(c.Close)
+			t.Cleanup(func() { c.Close(context.Background()) })
 			err := tc.call(c)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want %q", err, tc.wantErr)
@@ -454,7 +454,7 @@ func TestExecSkeleton_LbDoneCalledOnBuildBodyError_AllEntries(t *testing.T) {
 func TestExecSkeleton_PriorityRejectionSentinel(t *testing.T) {
 	srvURL, _ := jsonServer(t, http.StatusOK, `{}`)
 	c := MustNewClient("test", WithBaseURL(srvURL), WithPriorityQueue(1))
-	defer c.Close()
+	defer c.Close(context.Background())
 	release := fillPriorityQueue(t, c.priorityQueue)
 	defer release()
 

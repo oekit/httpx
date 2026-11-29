@@ -30,7 +30,7 @@ func TestOptionOrder_EndpointsFirst(t *testing.T) {
 		WithRefreshInterval(time.Hour),
 		WithSelector(sel),
 	)
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	if c.endpointManager == nil {
 		t.Fatal("endpointManager is nil")
@@ -56,7 +56,7 @@ func TestOptionOrder_SelectorFirst(t *testing.T) {
 		WithRefreshInterval(time.Hour),
 		WithEndpoints("http://10.0.0.1:8080"),
 	)
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	if _, ok := c.endpointManager.selector.(*ConsistentHashSelector); !ok {
 		t.Errorf("selector = %T, want *ConsistentHashSelector", c.endpointManager.selector)
@@ -75,7 +75,7 @@ func TestOptionOrder_RefreshIntervalBeforeResolver(t *testing.T) {
 		WithRefreshInterval(10*time.Millisecond),
 		WithServiceResolver(resolver),
 	)
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	if c.endpointManager == nil || c.endpointManager.refreshTicker == nil {
 		t.Fatal("refresh loop not started")
@@ -116,7 +116,7 @@ func TestWithRefreshInterval_RejectsNonPositive_OrderIndependent(t *testing.T) {
 		for _, order := range orders {
 			c, err := NewClient("svc-refresh-invalid", order.opts(d)...)
 			if err == nil {
-				c.Close()
+				c.Close(context.Background())
 				t.Fatalf("WithRefreshInterval(%s) 排在%s：期望构造期报错，got nil", d, order.name)
 			}
 			if c != nil {
@@ -139,7 +139,7 @@ func TestWithRefreshInterval_RejectsNonPositive_OrderIndependent(t *testing.T) {
 		}
 		c := MustNewClient("svc-refresh-valid", opts...)
 		if c.endpointManager == nil || c.endpointManager.refreshTicker == nil {
-			c.Close()
+			c.Close(context.Background())
 			t.Fatalf("WithRefreshInterval 排在%s：refresh loop not started", order.name)
 		}
 		deadline := time.Now().Add(2 * time.Second)
@@ -147,7 +147,7 @@ func TestWithRefreshInterval_RejectsNonPositive_OrderIndependent(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		got := resolver.calls.Load()
-		c.Close()
+		c.Close(context.Background())
 		if got < 3 {
 			t.Errorf("WithRefreshInterval 排在%s：resolver called %d times, want >= 3（刷新间隔丢失）", order.name, got)
 		}
@@ -191,7 +191,7 @@ func TestOptionOrder_DynamicResolverReplaceStopsOldLoop(t *testing.T) {
 		WithServiceResolver(old),
 		WithServiceResolver(fresh),
 	)
-	defer c.Close()
+	defer c.Close(context.Background())
 
 	// 新 manager 的刷新循环已跑起来（fresh 被解析 >= 3 次）
 	deadline := time.Now().Add(2 * time.Second)
@@ -242,7 +242,7 @@ func TestOptionOrder_EndpointsAndDynamicMutuallyExclusive(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := NewClient("svc", tc.opts...)
 			if err == nil {
-				c.Close()
+				c.Close(context.Background())
 				t.Fatal("期望构造期报错（静态端点与动态 resolver 互斥），got nil")
 			}
 			if c != nil {
