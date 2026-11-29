@@ -11,7 +11,6 @@ require (
 	github.com/oekit/registry v0.9.0
 	github.com/oekit/tracing v0.5.0
 	github.com/prometheus/client_golang v1.25.0
-	github.com/sony/gobreaker v1.0.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0

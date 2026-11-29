@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	breaker "github.com/oekit/concurrency/breaker"
 	prom "github.com/prometheus/client_golang/prometheus"
-	"github.com/sony/gobreaker"
 )
 
 // metricValue 从 Registry 黑盒采集指定 metric + labels 的值（单值 gauge/counter）。
@@ -63,10 +63,11 @@ func TestClient_ResilienceMetrics(t *testing.T) {
 	c := MustNewClient("test-svc",
 		WithBaseURL(srv.URL),
 		// 故意把 WithCircuitBreaker 放在 WithMetrics 之前，验证顺序无关
-		WithCircuitBreaker("test-svc", gobreaker.Settings{
-			ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.ConsecutiveFailures >= 1 },
-			Timeout:     time.Hour,
-		}),
+		WithCircuitBreaker(breaker.NewBreaker("test-svc",
+			breaker.WithConsecutiveFailures(1),
+			breaker.WithCooldown(time.Hour),  // 保持 open，不回 half-open
+			breaker.WithForcePass(time.Hour), // open 态探活关到测试窗外
+		)),
 		WithMetrics(reg, ""),
 		WithRetryConfig(3, time.Millisecond, 5*time.Millisecond, time.Millisecond),
 	)
@@ -103,13 +104,13 @@ func TestClient_ResilienceMetrics(t *testing.T) {
 // （一个服务调多个上游的常态）。
 func TestClient_MetricsSharedAcrossClients(t *testing.T) {
 	reg := prom.NewRegistry()
-	c1 := MustNewClient("svc-x", WithMetrics(reg, ""), WithCircuitBreaker("svc-x", gobreaker.Settings{
-		ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.ConsecutiveFailures >= 1 },
-	}))
+	c1 := MustNewClient("svc-x", WithMetrics(reg, ""), WithCircuitBreaker(breaker.NewBreaker("svc-x",
+		breaker.WithConsecutiveFailures(1),
+	)))
 	defer c1.Close()
-	c2 := MustNewClient("svc-y", WithMetrics(reg, ""), WithCircuitBreaker("svc-y", gobreaker.Settings{
-		ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.ConsecutiveFailures >= 1 },
-	}))
+	c2 := MustNewClient("svc-y", WithMetrics(reg, ""), WithCircuitBreaker(breaker.NewBreaker("svc-y",
+		breaker.WithConsecutiveFailures(1),
+	)))
 	defer c2.Close()
 
 	if got := metricValue(t, reg, "http_client_breaker_state",

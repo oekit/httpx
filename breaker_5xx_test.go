@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sony/gobreaker"
+	breaker "github.com/oekit/concurrency/breaker"
 )
 
 // TestWithCircuitBreaker_5xxKeepsServiceErrorAndBody 回归（#107）：开熔断后
@@ -26,7 +26,7 @@ func TestWithCircuitBreaker_5xxKeepsServiceErrorAndBody(t *testing.T) {
 	defer srv.Close()
 
 	c := MustNewClient("v107", WithBaseURL(srv.URL),
-		WithCircuitBreaker("v107", gobreaker.Settings{Interval: 10 * time.Second}))
+		WithCircuitBreaker(breaker.NewBreaker("v107")))
 	defer c.Close()
 
 	var out map[string]any
@@ -49,6 +49,9 @@ func TestWithCircuitBreaker_5xxKeepsServiceErrorAndBody(t *testing.T) {
 // TestWithCircuitBreaker_5xxStillTripsCircuit 回归（#107 配套）：5xx 不再外抛
 // 但必须仍计入熔断失败统计——失败次数达标后熔断打开，后续请求拒绝且不打到
 // 后端（这正是熔断中间件存在的意义，修的是「错误形态」不是「统计」）。
+//
+// WithForcePass(time.Hour)：open 态每 interval 强制放行一次探活（canonical
+// 引擎缺省 1s），测试窗口内必须确定性拒绝，探活通道显式关到窗外。
 func TestWithCircuitBreaker_5xxStillTripsCircuit(t *testing.T) {
 	var executed atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -58,12 +61,10 @@ func TestWithCircuitBreaker_5xxStillTripsCircuit(t *testing.T) {
 	defer srv.Close()
 
 	c := MustNewClient("v107-trip", WithBaseURL(srv.URL),
-		WithCircuitBreaker("v107-trip", gobreaker.Settings{
-			Interval: 0, // 计数不重置
-			ReadyToTrip: func(counts gobreaker.Counts) bool {
-				return counts.TotalFailures >= 2
-			},
-		}))
+		WithCircuitBreaker(breaker.NewBreaker("v107-trip",
+			breaker.WithConsecutiveFailures(2),
+			breaker.WithForcePass(time.Hour),
+		)))
 	defer c.Close()
 
 	ctx := context.Background()
@@ -86,10 +87,37 @@ func TestWithCircuitBreaker_5xxStillTripsCircuit(t *testing.T) {
 	}
 }
 
-// TestWithCircuitBreaker_IsSuccessfulStillHonored 回归（#107 配套）：用户自定义
-// IsSuccessful 钩子对 5xx 统计照常生效——判定为「成功」的 5xx 不计入失败，
-// 熔断不打开（gobreaker.Settings 已有该钩子，修复前后都必须透传）。
-func TestWithCircuitBreaker_IsSuccessfulStillHonored(t *testing.T) {
+// neverFailBreaker 是失败判定自定义的示例装饰器（实例注入形态下 httpx 不再
+// 代接 gobreaker 的 IsSuccessful 钩子——判定自定义经装饰 Breaker 实现）：
+// Allow 返回的 Promise 上把 Fail 改写为 Pass，任何请求错误都不计熔断失败，
+// 熔断永不打开。
+type neverFailBreaker struct {
+	breaker.Breaker
+}
+
+func (b neverFailBreaker) Allow(ctx context.Context) (breaker.Promise, error) {
+	p, err := b.Breaker.Allow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return passOnlyPromise{inner: p}, nil
+}
+
+type passOnlyPromise struct {
+	inner breaker.Promise
+}
+
+func (p passOnlyPromise) Pass() { p.inner.Pass() }
+
+// Fail 改写为成功回报：调用方错误（按错误体分级等业务判定）不计对端故障。
+func (p passOnlyPromise) Fail() { p.inner.Pass() }
+
+// TestWithCircuitBreaker_CustomFailureClassification 回归（#107 配套，旧
+// IsSuccessful 钩子的迁移形态）：自定义失败判定对 5xx 统计照常生效——判定
+// 为「成功」的 5xx 不计入失败，熔断不打开。旧写法
+// `gobreaker.Settings{IsSuccessful: func(err) bool { return true }}` 迁移为
+// 装饰 Breaker（改写 Promise 回报，见 neverFailBreaker）。
+func TestWithCircuitBreaker_CustomFailureClassification(t *testing.T) {
 	var executed atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		executed.Add(1)
@@ -98,14 +126,7 @@ func TestWithCircuitBreaker_IsSuccessfulStillHonored(t *testing.T) {
 	defer srv.Close()
 
 	c := MustNewClient("v107-isok", WithBaseURL(srv.URL),
-		WithCircuitBreaker("v107-isok", gobreaker.Settings{
-			Interval: 0,
-			ReadyToTrip: func(counts gobreaker.Counts) bool {
-				return counts.TotalFailures >= 1
-			},
-			// 用户判定一切可接受（如按错误体分级）：5xx 不计失败
-			IsSuccessful: func(err error) bool { return true },
-		}))
+		WithCircuitBreaker(neverFailBreaker{Breaker: breaker.NewBreaker("v107-isok")}))
 	defer c.Close()
 
 	ctx := context.Background()
@@ -118,7 +139,7 @@ func TestWithCircuitBreaker_IsSuccessfulStillHonored(t *testing.T) {
 		}
 	}
 	if got := executed.Load(); got != 3 {
-		t.Fatalf("handler executed %d times, want 3（IsSuccessful 判成功则熔断不得打开）", got)
+		t.Fatalf("handler executed %d times, want 3（判定成功则熔断不得打开）", got)
 	}
 }
 
@@ -134,12 +155,10 @@ func TestRoundTripper_5xxStillTripsCircuitViaBridge(t *testing.T) {
 	defer srv.Close()
 
 	rt := NewRoundTripper("v107-bridge-trip", WithBaseURL(srv.URL),
-		WithCircuitBreaker("v107-bridge-trip", gobreaker.Settings{
-			Interval: 0,
-			ReadyToTrip: func(counts gobreaker.Counts) bool {
-				return counts.TotalFailures >= 1
-			},
-		}))
+		WithCircuitBreaker(breaker.NewBreaker("v107-bridge-trip",
+			breaker.WithConsecutiveFailures(1),
+			breaker.WithForcePass(time.Hour),
+		)))
 	defer rt.(*roundTripper).Close()
 
 	resp, err := rt.RoundTrip(httptest.NewRequest(http.MethodGet, srv.URL+"/500", nil))

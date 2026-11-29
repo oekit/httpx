@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	breaker "github.com/oekit/concurrency/breaker"
 	"github.com/oekit/httpx/loadbalance"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/sony/gobreaker"
 )
 
 func TestNewClient_DefaultTimeout(t *testing.T) {
@@ -114,11 +116,20 @@ func TestWithBearerToken(t *testing.T) {
 }
 
 func TestWithCircuitBreaker(t *testing.T) {
-	c := MustNewClient("test", WithCircuitBreaker("cb-test", gobreaker.Settings{
-		Interval: 10 * time.Second,
-	}))
+	c := MustNewClient("test", WithCircuitBreaker(breaker.NewBreaker("cb-test")))
 	if c.client == nil {
 		t.Error("expected non-nil client")
+	}
+	if !c.hasBreaker {
+		t.Error("expected hasBreaker=true after WithCircuitBreaker")
+	}
+}
+
+// TestWithCircuitBreaker_NilBreakerFailsFast 构造期非法值 fail-fast（#169 同
+// 口径）：nil breaker 使 NewClient 显式返回 error，不静默装配。
+func TestWithCircuitBreaker_NilBreakerFailsFast(t *testing.T) {
+	if _, err := NewClient("test", WithCircuitBreaker(nil)); err == nil {
+		t.Fatal("expected construct error for nil breaker, got nil")
 	}
 }
 
@@ -300,21 +311,30 @@ func TestHTTPMethodsExist(t *testing.T) {
 	_ = c.Hertz
 }
 
-// Test that the package-level functions exist
-func TestWithCircuitBreaker_CallbackPreservation(t *testing.T) {
-	var stateChanged bool
-	c := MustNewClient("test", WithCircuitBreaker("cb", gobreaker.Settings{
-		Interval: 10 * time.Second,
-		OnStateChange: func(name string, from, to gobreaker.State) {
-			stateChanged = true
-		},
+// TestWithCircuitBreaker_UserStateChangeHandlerFires 钉住实例注入形态下的
+// 用户回调接线：熔断器实例归调用方所有，用户在构造期注册的状态迁移回调
+// （WithBreakerStateChangeHandler）经真实迁移（closed→open）验证存活——
+// 旧 gobreaker.Settings.OnStateChange 的迁移形态。
+func TestWithCircuitBreaker_UserStateChangeHandlerFires(t *testing.T) {
+	var stateChanged atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
-	if c == nil {
-		t.Error("expected non-nil client")
+	defer srv.Close()
+
+	brk := breaker.NewBreaker("cb-user-handler",
+		breaker.WithConsecutiveFailures(1),
+		breaker.WithBreakerStateChangeHandler(func(name string, from, to breaker.State) {
+			stateChanged.Store(true)
+		}))
+	c := MustNewClient("test", WithBaseURL(srv.URL), WithCircuitBreaker(brk))
+	defer c.Close()
+
+	var out map[string]any
+	_ = c.GetJSON(context.Background(), "/x", &out) // 500 计一次失败 → 触发 closed→open
+	if !stateChanged.Load() {
+		t.Fatal("expected user-registered state change handler to fire on closed→open")
 	}
-	// We can't easily trigger state change without a real server,
-	// but we verify the option was accepted
-	_ = stateChanged
 }
 
 func TestWithTLSSkipVerify(t *testing.T) {

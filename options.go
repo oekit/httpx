@@ -16,28 +16,13 @@ import (
 	"github.com/cloudwego/hertz/pkg/network/dialer"
 	"github.com/cloudwego/hertz/pkg/network/standard"
 	"github.com/cloudwego/hertz/pkg/protocol"
+	breaker "github.com/oekit/concurrency/breaker"
 	retryhttpx "github.com/oekit/concurrency/retry/httpx"
 	"github.com/oekit/httpx/loadbalance"
-	"github.com/oekit/metrics/resilience"
 	pkgerrors "github.com/oekit/pkg/errors"
 	prom "github.com/prometheus/client_golang/prometheus"
-	"github.com/sony/gobreaker"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
-)
-
-// 编译期断言：gobreaker.State 与 resilience.CircuitState 的数值必须一致。
-//
-// 钉子放在**消费侧**——谁改动 resilience 侧的数值，httpx 立刻编译红，
-// 而不是运行期把熔断状态标签悄悄记反（熔断打开被记成 half_open）。
-//
-// 手法：数组长度必须为 0，差值非 0 即编译失败（正负都拦得住）。
-// 不用 `uint8(差值)` 形态——它只在差值为**负**时报错，resilience 侧把 2
-// 改成 3 会静默通过（uint8(1) 是合法常量），标签从此错位。
-var (
-	_ [0]struct{} = [int(resilience.CircuitStateClosed) - int(gobreaker.StateClosed)]struct{}{}
-	_ [0]struct{} = [int(resilience.CircuitStateHalfOpen) - int(gobreaker.StateHalfOpen)]struct{}{}
-	_ [0]struct{} = [int(resilience.CircuitStateOpen) - int(gobreaker.StateOpen)]struct{}{}
 )
 
 // ClientOption 是 Client 的配置函数类型。
@@ -296,90 +281,99 @@ func (c *Client) SetTarget(target string) {
 	c.target.Store(&target)
 }
 
-// WithCircuitBreaker 为客户端启用熔断器，使用指定的名称和配置。
+// WithCircuitBreaker 为客户端挂载熔断器：brk 由调用方以矩阵规范引擎构造
+// （concurrency/breaker 的 NewBreaker / GetBreaker），httpx 不再内置第二套
+// 熔断实现（gobreaker 双引擎已合一删除）。
 //
-// 拒绝语义（#235）：熔断路径的两类拒绝统一收敛——
-//   - open 态拒绝（gobreaker.ErrOpenState）；
-//   - **半开态探测名额耗尽**（gobreaker.ErrTooManyRequests：半开窗口内并发
-//     超过 MaxRequests，缺省 1，第 2 个在 beforeRequest 被拒）；
+// BREAKING（0.x minor 改签名）：旧签名 `WithCircuitBreaker(name string,
+// settings gobreaker.Settings)` 随 sony/gobreaker 依赖一并删除，迁移：
 //
-// 两者都计入 breaker_rejected_total 并返回同一哨兵 ErrCircuitOpen——半开名额
-// 耗尽语义上就是「熔断尚未放行」，修复前它以裸 "too many requests" 原样漏出：
-// errors.Is(err, ErrCircuitOpen) 恒 false（按「打开→降级/快失败」写的分支
-// 不触发，请求被当成普通上游错误走重试或兜底）、rejected 指标漏计（半开期的
-// 拒绝恰是最该计的那部分）、文案还极易被误读成上游 429。
-func WithCircuitBreaker(name string, settings gobreaker.Settings) ClientOption {
+//	// 旧（gobreaker.Settings）
+//	httpx.WithCircuitBreaker("user-service", gobreaker.Settings{
+//	    Interval: 10 * time.Second, Timeout: 30 * time.Second,
+//	    ReadyToTrip: func(c gobreaker.Counts) bool { return c.ConsecutiveFailures > 5 },
+//	})
+//	// 新（concurrency/breaker）
+//	httpx.WithCircuitBreaker(breaker.NewBreaker("user-service",
+//	    breaker.WithBreakerWindow(breaker.DefaultBuckets, breaker.DefaultWindow/breaker.DefaultBuckets),
+//	    breaker.WithCooldown(30*time.Second),
+//	    breaker.WithConsecutiveFailures(6),
+//	))
+//
+// 语义映射：ReadyToTrip(ConsecutiveFailures>N) → WithConsecutiveFailures(N+1)；
+// Timeout（open→half-open）→ WithCooldown；Interval → WithBreakerWindow；
+// MaxRequests 无对应（canonical 半开同时只放一个挂起探测）；OnStateChange →
+// 构造期 WithBreakerStateChangeHandler / WithBreakerStateChangeEvent（实例归
+// 调用方所有，httpx 不再代接线用户回调）；IsSuccessful → 无对应（httpx 的
+// 失败判定固定为「网络错误与 5xx」，需要自定义分类的调用方在传入前自行
+// 装饰 Breaker——在 Allow 返回的 Promise 上改写 Pass/Fail 即可）。
+//
+// brk 为 nil 是构造期非法值（fail-fast，#169 同口径）：经 setConstructErr 使
+// NewClient 显式返回 error，不静默装上一个「每请求必 panic」的空熔断。
+//
+// httpx 的观测面（状态迁移日志 + resilience 指标 + 拒绝计数）在放行/回报
+// 边界取样 State() diff 出迁移——实例注入形态下事件回调归构造方接线，详见
+// circuit_breaker.go 的 breakerObserver。
+//
+// 失败判定（固定口径，与旧版缺省一致）：网络错误与 5xx 计熔断失败；
+// 4xx/3xx 等「非 2xx 非错误」不计（#107/#140）。5xx 不外抛（#107）：
+// 引擎层 handleResponse 仍转出携带状态码与响应体的 *ServiceError。
+//
+// 拒绝语义（#235 口径保持）：open 态拒绝与 half-open 态探测在飞拒绝都计入
+// breaker_rejected_total 并返回同一哨兵 ErrCircuitOpen——半开被拒语义上就是
+// 「熔断尚未放行」，errors.Is 全链可判定。
+//
+// ctx 已取消的请求在 Allow 处短路返回 ctx.Err()，不消耗熔断统计（canonical
+// 熔断器契约；gobreaker 时代取消被计为一次失败——口径随引擎统一，取消是
+// 调用方收手，不该惩罚对端）。
+func WithCircuitBreaker(brk breaker.Breaker) ClientOption {
 	return func(c *Client) {
-		userOnStateChange := settings.OnStateChange
-		userReadyToTrip := settings.ReadyToTrip
-		userIsSuccessful := settings.IsSuccessful
-
-		breaker := gobreaker.NewCircuitBreaker(gobreaker.Settings{
-			Name:         name,
-			MaxRequests:  settings.MaxRequests,
-			Interval:     settings.Interval,
-			Timeout:      settings.Timeout,
-			ReadyToTrip:  userReadyToTrip,
-			IsSuccessful: userIsSuccessful,
-			// 闭包捕获 c：Option 求值时 c.metrics 可能尚未创建
-			// （WithMetrics 顺序无关），运行期读取已装配的指标
-			OnStateChange: func(name string, from, to gobreaker.State) {
-				httpLog.Warn("circuit breaker state change", "name", name, "from", from, "to", to)
-				if c.metrics != nil {
-					// 类型化传递：状态不再以裸 int 跨模块流转。转换安全性由本文件
-					// 顶部的编译期钉子保证（gobreaker.State 与
-					// resilience.CircuitState 数值必须一致，否则此处编译失败）。
-					c.metrics.rm.ObserveTransitionTyped(c.service, metricsKind,
-						resilience.CircuitState(from), resilience.CircuitState(to))
-				}
-				if userOnStateChange != nil {
-					userOnStateChange(name, from, to)
-				}
-			},
-		})
-
+		if brk == nil {
+			c.setConstructErr(pkgerrors.Newf(
+				"httpx: WithCircuitBreaker: breaker 为 nil——熔断器实例必须由调用方以 breaker.NewBreaker/GetBreaker 构造后传入，nil 会让熔断中间件在首个请求即 panic；不需要熔断请勿调用本选项"))
+			return
+		}
 		c.hasBreaker = true
+		obs := newBreakerObserver(brk)
 		c.mw = append(c.mw, func(next client.Endpoint) client.Endpoint {
 			return func(ctx context.Context, req *protocol.Request, resp *protocol.Response) error {
-				_, execErr := breaker.Execute(func() (any, error) {
-					err := next(ctx, req, resp)
-					if err != nil {
-						return nil, err
-					}
-					if code := resp.StatusCode(); code >= 500 {
-						// 5xx 只计熔断失败统计，不外抛（#107）：标记错误仅在
-						// Execute 内部存活，让 gobreaker（默认 IsSuccessful：
-						// 非 nil 即失败；用户自定义 IsSuccessful 照常生效）把
-						// 5xx 计入失败；出 Execute 后按「非 2xx 非错误」透传。
-						return nil, &httpStatusError{code: code}
-					}
-					return nil, nil
-				})
-				if execErr != nil {
-					// #235：open 态与**半开态名额耗尽**（ErrTooManyRequests）一起
-					// 收敛——后者是真实可达的熔断拒绝路径（半开窗口并发 ≥
-					// MaxRequests，缺省 1），修复前原样漏出：哨兵判定失效 +
-					// rejected 指标漏计 + 文案被误读成上游 429。
-					if errors.Is(execErr, gobreaker.ErrOpenState) ||
-						errors.Is(execErr, gobreaker.ErrTooManyRequests) {
-						if c.metrics != nil {
-							c.metrics.rm.ObserveRejected(c.service, metricsKind)
-						}
+				obs.sample(c) // 拾取上一次放行/回报之后的迁移（并发共享 breaker 时）
+				p, allowErr := brk.Allow(ctx)
+				obs.sample(c) // 速率型触发（closed→open）发生在 Allow 内部
+				if allowErr != nil {
+					// #235：open 态拒绝与 half-open 态探测在飞拒绝统一收敛——
+					// canonical 引擎两者返回同一哨兵，rejected 计数 + ErrCircuitOpen。
+					if errors.Is(allowErr, breaker.ErrCircuitOpen) {
+						obs.rejected(c)
 						return ErrCircuitOpen
 					}
-					// 5xx 标记错误：剥掉，响应原样交给上层——引擎层
-					// handleResponse 转成携带状态码与响应体的 *ServiceError，
-					// 桥接层按标准库语义返回 500 响应（#107）。修复前
-					// fmt.Errorf("server error: %d") 直接外抛：响应体丢失、
-					// errors.As(&ServiceError) 写法在开熔断后恒 false、
-					// 桥接层「非 2xx 非错误」承诺被打破。
-					var statusErr *httpStatusError
-					if errors.As(execErr, &statusErr) {
-						return nil
-					}
-					return execErr
+					// ctx 已取消/超时：调用方收手，不消耗熔断统计，错误原样上抛
+					// （与 hertz 其余 ctx 错误路径同形态）。
+					return allowErr
 				}
-				return nil
+				execErr := next(ctx, req, resp)
+				if execErr == nil {
+					if code := resp.StatusCode(); code >= 500 {
+						// 5xx 只计熔断失败统计，不外抛（#107）：标记错误仅在
+						// 熔断中间件内部存活，把 5xx 计入失败；随后剥掉，
+						// 响应按「非 2xx 非错误」透传给引擎层/桥接层。
+						execErr = &httpStatusError{code: code}
+					}
+				}
+				if execErr != nil {
+					p.Fail() // 网络错误与 5xx 计失败（fixed 口径，见函数注释）
+				} else {
+					p.Pass()
+				}
+				obs.sample(c) // 计数型触发（closed→open）与探测回报迁移发生在 Pass/Fail
+				// 5xx 标记错误：剥掉，响应原样交给上层——引擎层
+				// handleResponse 转成携带状态码与响应体的 *ServiceError，
+				// 桥接层按标准库语义返回 500 响应（#107）。
+				var statusErr *httpStatusError
+				if errors.As(execErr, &statusErr) {
+					return nil
+				}
+				return execErr
 			}
 		})
 	}

@@ -1,3 +1,20 @@
+## [Unreleased]
+
+- **BREAKING**（refactor）：熔断双引擎合一——删除 sony/gobreaker 依赖，`WithCircuitBreaker` 统一挂载矩阵规范引擎 concurrency/breaker（审计发现：2026-11-28 治理审计「双引擎」项）。签名从 `WithCircuitBreaker(name string, settings gobreaker.Settings)` 改为 `WithCircuitBreaker(brk breaker.Breaker)`——熔断器实例由调用方构造并持有（`breaker.NewBreaker(name, opts...)` / `GetBreaker`），httpx 不再内置第二套熔断实现。迁移对照：
+
+  | gobreaker.Settings（旧） | breaker 选项（新） |
+  |---|---|
+  | `ReadyToTrip: counts.ConsecutiveFailures > N` | `WithConsecutiveFailures(N+1)` |
+  | `Timeout`（open→half-open） | `WithCooldown(d)` |
+  | `Interval` | `WithBreakerWindow(size, interval)` |
+  | `MaxRequests` | 无对应——canonical 半开同时只放一个挂起探测 |
+  | `OnStateChange` | 构造期 `WithBreakerStateChangeHandler` / `WithBreakerStateChangeEvent`（实例归调用方，httpx 不再代接线） |
+  | `IsSuccessful` | 无对应——httpx 失败判定固定「网络错误 + 5xx」；自定义分类经装饰 Breaker 在 Allow 返回的 Promise 上改写 Pass/Fail |
+
+  行为面（随引擎统一）：① ctx 已取消的请求不再计熔断失败（canonical 契约：取消是调用方收手，不惩罚对端）；② 拒绝哨兵仍为 `ErrCircuitOpen`（= `breaker.ErrCircuitOpen` 别名，errors.Is 判定不变），open 与 half-open 探测在飞两类拒绝都计 `breaker_rejected_total`（#235 口径不变）；③ 状态迁移指标改经 `resilience.CircuitStateFromBreakerValue` 单源桥（gobreaker 序钉子删除，换 BreakerValue 序钉子，metrics/resilience/breaker_compat.go 头部范式）；④ 半开并发上限语义从 MaxRequests=N 变为单挂起探测。指标名/标签、重试与熔断的层次（熔断包重试）均不变。
+
+关联问题单：httpx#312。
+
 ## [v0.15.0] — 2026-11-29
 
 - refactor(resolver)!: 删除 SetEndpoints——合并进 SetNodes 后退役（#302）。WithEndpoints 行为不变（内部改调 SetNodes(NodesFromEndpoints(...))）；直接调 SetEndpoints 的调用方迁移：m.SetEndpoints(eps) → m.SetNodes(NodesFromEndpoints(eps))。0 仓外调用方。

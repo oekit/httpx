@@ -21,7 +21,7 @@ import (
 //
 //	client := &http.Client{Transport: httpx.NewRoundTripper("oauth",
 //	    httpx.WithBaseURL("https://auth.example.com"),
-//	    httpx.WithCircuitBreaker("oauth", gobreaker.Settings{}))}
+//	    httpx.WithCircuitBreaker(breaker.NewBreaker("oauth")))}
 //	// 或直接拿装好的：
 //	client := httpx.StdClient("oauth", httpx.WithBaseURL(...))
 //
