@@ -1,8 +1,7 @@
-## [Unreleased]
+## [v0.16.0] — 2026-11-30
 
 - **BREAKING**（refactor）：`Client.Close` 签名从 `Close()` 改为 `Close(ctx context.Context) error`——对齐 org 生命周期硬规则「组件 Close 统一 `Close(ctx) error` 签名 + sync.Once 幂等」（matrix-tools code_pattern_gate B1，2026-11-28 治理波存量燃尽）。行为注记：释放语义不变（EndpointManager.Stop + hertz CloseIdleConnections，均无阻塞等待窗口，ctx 暂不参与有界化，错误恒 nil）；重复调用收编进 sync.Once。`roundTripper.Close`（NewRoundTripper/StdClient 桥接层）同步改 `Close(ctx context.Context) error`，错误透传底层 Client.Close（恒 nil）。迁移：调用点 `c.Close()` → `c.Close(context.Background())`（或传业务 ctx）；`t.Cleanup(c.Close)` → `t.Cleanup(func() { c.Close(ctx) })`。仓内调用点已同步（含测试）。**已知跨仓消费方**：nns-endpoint/http.go `f.http.Close()`——由主线发版波随 nns-endpoint 迁移。
 
-## [v0.16.0] — 2026-11-30
 
 - **BREAKING**（refactor）：熔断双引擎合一——删除 sony/gobreaker 依赖，`WithCircuitBreaker` 统一挂载矩阵规范引擎 concurrency/breaker（审计发现：2026-11-28 治理审计「双引擎」项）。签名从 `WithCircuitBreaker(name string, settings gobreaker.Settings)` 改为 `WithCircuitBreaker(brk breaker.Breaker)`——熔断器实例由调用方构造并持有（`breaker.NewBreaker(name, opts...)` / `GetBreaker`），httpx 不再内置第二套熔断实现。迁移对照：
 
