@@ -1,3 +1,9 @@
+## [v0.15.0] — 2026-11-29
+
+- refactor(resolver)!: 删除 SetEndpoints——合并进 SetNodes 后退役（#302）。WithEndpoints 行为不变（内部改调 SetNodes(NodesFromEndpoints(...))）；直接调 SetEndpoints 的调用方迁移：m.SetEndpoints(eps) → m.SetNodes(NodesFromEndpoints(eps))。0 仓外调用方。
+
+关联问题单：httpx#302。
+
 ## [v0.14.1] — 2026-11-23
 
 - build: 依赖地板对齐（矩阵地板波次）——新地板：github.com/oekit/pkg v0.60.0 。零行为变化；已发布产物的 go.mod 地板此前滞后于矩阵登记版本，本版把新地板焊进已发布产物。
