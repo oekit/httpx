@@ -10,24 +10,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oekit/concurrency/async"
+	breaker "github.com/oekit/concurrency/breaker"
 	prom "github.com/prometheus/client_golang/prometheus"
-	"github.com/sony/gobreaker"
 )
 
 // TestWithCircuitBreaker_HalfOpenProbeExhaustedIsCircuitOpen 回归（#235）：
-// 半开态探测名额耗尽（gobreaker.ErrTooManyRequests）必须与 open 态拒绝同样
-// 收敛——errors.Is(err, ErrCircuitOpen) 为真、breaker_rejected_total 计数 +1。
+// half-open 态探测在飞期间的并发请求必须与 open 态拒绝同样收敛——
+// errors.Is(err, ErrCircuitOpen) 为真、breaker_rejected_total 计数 +1。
 //
-// 修复前中间件只认 ErrOpenState：半开窗口内第 2 个请求拿到裸
-// "too many requests" 原样漏出——按「熔断打开→降级/快速失败」写的分支恒不触发
-// （请求被当成普通上游错误走重试或兜底）、半开期（最该计的那段）的拒绝漏计、
-// 文案还极易被误读成上游 429。
+// canonical 引擎（concurrency/breaker）的 half-open 同时只放**一个挂起探测**
+// （对应旧 gobreaker MaxRequests=1 的探测名额），在飞期间普通请求一律拒绝
+// （RejectReasonHalfOpen），与 open 态拒绝返回同一哨兵 ErrCircuitOpen——
+// 修复前该路径以裸 "too many requests" 原样漏出：按「熔断打开→降级/快速
+// 失败」写的分支恒不触发（请求被当成普通上游错误走重试或兜底）、半开期
+// （最该计的那段）的拒绝漏计、文案还极易被误读成上游 429。
 //
-// 时序（gobreaker v1.0.0 beforeRequest：半开态 counts.Requests >= maxRequests
-// 即拒，counts 在 onRequest 时就递增，故在飞探测会占住名额）：
+// 时序：
 //
-//	500 → trip 打开 → 等 Timeout 过期 → 探测 A 进 handler 阻塞（名额占满）
-//	→ 探测 B 被拒（本测试钉的路径）→ 放行 A → A 正常完成。
+//	500 → trip 打开 → 等 WithCooldown 过期 → 探测 A 进 handler 阻塞（挂起
+//	探测占位）→ 探测 B 被拒（本测试钉的路径）→ 放行 A → A 正常完成关闸。
 func TestWithCircuitBreaker_HalfOpenProbeExhaustedIsCircuitOpen(t *testing.T) {
 	const svc = "halfopen-svc"
 
@@ -62,10 +64,12 @@ func TestWithCircuitBreaker_HalfOpenProbeExhaustedIsCircuitOpen(t *testing.T) {
 	reg := prom.NewRegistry()
 	c := MustNewClient(svc,
 		WithBaseURL(srv.URL),
-		WithCircuitBreaker(svc, gobreaker.Settings{
-			ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.ConsecutiveFailures >= 1 },
-			Timeout:     30 * time.Millisecond,
-		}),
+		WithCircuitBreaker(breaker.NewBreaker(svc,
+			breaker.WithConsecutiveFailures(1),
+			breaker.WithCooldown(30*time.Millisecond), // 冷却期满放行半开探测
+			breaker.WithForcePass(time.Hour),          // open 态探活关到测试窗外，保证 B 确定性被拒
+			breaker.WithProbeTimeout(10*time.Second),  // 挂起探测失联时限 > 测试窗口，不触发回收
+		)),
 		WithMetrics(reg, ""),
 	)
 	t.Cleanup(c.Close)
@@ -75,23 +79,24 @@ func TestWithCircuitBreaker_HalfOpenProbeExhaustedIsCircuitOpen(t *testing.T) {
 	if err := c.GetJSON(context.Background(), "/x", &out); err == nil {
 		t.Fatal("expected 500 error to trip the breaker")
 	}
-	// 2) 等 Timeout 过期：下一次请求把 Open 推进到 HalfOpen
+	// 2) 等 WithCooldown 过期：下一次请求把 Open 推进到 HalfOpen
 	time.Sleep(80 * time.Millisecond)
 
-	// 3) 探测 A 进 handler 阻塞，占满半开名额（MaxRequests 缺省 1）
+	// 3) 探测 A 进 handler 阻塞，占住挂起探测位（GoSafe 托管：panic 被 recover，
+	//    不违裸 go func 红线）
 	phase.Store(true)
 	aErr := make(chan error, 1)
-	go func() {
+	async.GoSafe(func() {
 		var aOut map[string]any
 		aErr <- c.GetJSON(context.Background(), "/probe", &aOut)
-	}()
+	})
 	select {
 	case <-probeStarted:
 	case <-time.After(2 * time.Second):
 		t.Fatal("probe request never reached the handler")
 	}
 
-	// 4) 探测 B：名额耗尽 → 必须收敛为 ErrCircuitOpen + rejected 指标 +1
+	// 4) 探测 B：探测位被占 → 必须收敛为 ErrCircuitOpen + rejected 指标 +1
 	//    （带超时兜底：修复缺失时 B 会穿进 handler 阻塞，测试要快速失败而非挂死）
 	ctxB, cancelB := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancelB()
@@ -101,7 +106,7 @@ func TestWithCircuitBreaker_HalfOpenProbeExhaustedIsCircuitOpen(t *testing.T) {
 	}
 	if got := metricValue(t, reg, "http_client_breaker_rejected_total",
 		map[string]string{"service": svc, "kind": "httpx"}); got != 1 {
-		t.Fatalf("breaker_rejected_total = %v, want 1（半开名额耗尽必须计拒绝）", got)
+		t.Fatalf("breaker_rejected_total = %v, want 1（半开探测在飞拒绝必须计拒绝）", got)
 	}
 	if got := probeHits.Load(); got != 1 {
 		t.Fatalf("handler hit = %d, want 1（被拒请求不得打到后端）", got)

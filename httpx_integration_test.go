@@ -19,11 +19,11 @@ import (
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/protocol"
+	breaker "github.com/oekit/concurrency/breaker"
 	"github.com/oekit/registry"
 	"github.com/oekit/tracing/traceid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
-	"github.com/sony/gobreaker"
 )
 
 type requestSnapshot struct {
@@ -366,13 +366,10 @@ func TestCircuitBreaker_OpensOnConsecutiveFailures(t *testing.T) {
 		_, _ = io.WriteString(w, "boom")
 	}))
 	t.Cleanup(srv.Close)
-	c := MustNewClient("test", WithBaseURL(srv.URL), WithCircuitBreaker("test-cb", gobreaker.Settings{
-		Interval: 10 * time.Second,
-		Timeout:  10 * time.Second,
-		ReadyToTrip: func(counts gobreaker.Counts) bool {
-			return counts.ConsecutiveFailures >= 3
-		},
-	}))
+	c := MustNewClient("test", WithBaseURL(srv.URL), WithCircuitBreaker(breaker.NewBreaker("test-cb",
+		breaker.WithConsecutiveFailures(3),
+		breaker.WithForcePass(time.Hour), // open 态探活关到测试窗外，拒绝确定性
+	)))
 	defer c.Close()
 	for i := 0; i < 3; i++ {
 		_ = c.GetJSON(context.Background(), "/cb", nil)

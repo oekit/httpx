@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sony/gobreaker"
+	breaker "github.com/oekit/concurrency/breaker"
 )
 
 // TestRoundTripper_BasicRoundTrip 基础往返：方法/路径带 query/自定义头/请求体透传，
@@ -135,9 +135,10 @@ func TestRoundTripper_CircuitBreakerOpen(t *testing.T) {
 	defer srv.Close()
 
 	rt := NewRoundTripper("bridge-breaker", WithBaseURL(srv.URL),
-		WithCircuitBreaker("bridge-bb", gobreaker.Settings{
-			ReadyToTrip: func(counts gobreaker.Counts) bool { return counts.Requests >= 1 },
-		}))
+		WithCircuitBreaker(breaker.NewBreaker("bridge-bb",
+			breaker.WithConsecutiveFailures(1),
+			breaker.WithForcePass(time.Hour), // open 态探活关到测试窗外
+		)))
 	defer rt.(*roundTripper).Close()
 
 	newReq := func() *http.Request {
@@ -288,7 +289,7 @@ func TestRoundTripper_BreakerKeepsNon2xxResponse(t *testing.T) {
 	defer srv.Close()
 
 	rt := NewRoundTripper("bridge-breaker-5xx", WithBaseURL(srv.URL),
-		WithCircuitBreaker("bridge-breaker-5xx", gobreaker.Settings{Interval: 10 * time.Second}))
+		WithCircuitBreaker(breaker.NewBreaker("bridge-breaker-5xx")))
 	defer rt.(*roundTripper).Close()
 
 	resp, err := rt.RoundTrip(httptest.NewRequest(http.MethodGet, srv.URL+"/500", nil))

@@ -6,7 +6,8 @@
 //
 //   - JSON 请求/响应自动序列化
 //   - Prometheus 指标采集
-//   - 熔断器（gobreaker）
+//   - 熔断器（concurrency/breaker 矩阵规范引擎，NewBreaker/GetBreaker 构造后经
+//     WithCircuitBreaker 挂载）
 //   - 指数退避重试
 //   - OpenTelemetry 追踪
 //   - 文件上传（multipart/form-data）
@@ -95,17 +96,19 @@
 //
 // # 熔断器
 //
-// 使用 WithCircuitBreaker 启用熔断保护：
+// 使用 WithCircuitBreaker 启用熔断保护（实例由调用方以矩阵规范引擎
+// concurrency/breaker 构造——同一熔断器可跨 Client/GetBreaker 共享）：
 //
-//	client := ehttp.NewClient("user-service",
-//	    ehttp.WithCircuitBreaker("user-service", gobreaker.Settings{
-//	        MaxRequests: 3,
-//	        Interval:    10 * time.Second,
-//	        Timeout:     30 * time.Second,
-//	    }),
+//	client := ehttp.MustNewClient("user-service",
+//	    ehttp.WithCircuitBreaker(breaker.NewBreaker("user-service",
+//	        breaker.WithConsecutiveFailures(6),
+//	        breaker.WithCooldown(30*time.Second),
+//	    )),
 //	)
 //
-// 熔断器状态变化会自动记录到日志。
+// 熔断器状态变化会自动记录到日志并计入 resilience 指标；拒绝返回哨兵
+// ErrCircuitOpen（errors.Is 判定，网络错误与 5xx 计熔断失败，非 2xx 非错误
+// 不计）。
 //
 // # 错误处理
 //

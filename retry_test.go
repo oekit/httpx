@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sony/gobreaker"
+	breaker "github.com/oekit/concurrency/breaker"
 )
 
 // TestWithRetryConfig_AppendsHertzOption 验证 WithRetryConfig 把
@@ -46,7 +46,7 @@ func TestWithRetryConfig_ZeroMaxAttempts(t *testing.T) {
 func TestWithRetryConfig_CombinedWithCircuitBreaker(t *testing.T) {
 	c := MustNewClient("test",
 		WithRetryConfig(3, 100*time.Millisecond, 1*time.Second, 50*time.Millisecond),
-		WithCircuitBreaker("test-cb", gobreaker.Settings{Name: "test", Timeout: 1 * time.Second}),
+		WithCircuitBreaker(breaker.NewBreaker("test-cb")),
 	)
 	if c == nil {
 		t.Fatal("NewClient with retry+breaker returned nil")
