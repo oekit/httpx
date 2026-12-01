@@ -3,11 +3,11 @@ package httpx
 import (
 	"context"
 	"math"
-	"math/rand/v2"
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app/client"
 	"github.com/cloudwego/hertz/pkg/protocol"
+	"github.com/oekit/concurrency/retry"
 	retryhttpx "github.com/oekit/concurrency/retry/httpx"
 	"github.com/oekit/pkg/contextx"
 	"github.com/oekit/pkg/timex"
@@ -55,12 +55,10 @@ func (p *retryPolicy) delay(attempts uint, hint time.Duration, hasHint bool) tim
 	} else {
 		d = p.backoff(attempts)
 		if p.maxJitter > 0 {
-			span := int64(p.maxJitter)
-			if d > time.Duration(math.MaxInt64)-time.Duration(span) {
-				d = time.Duration(math.MaxInt64)
-			} else {
-				d += time.Duration(rand.Int64N(span))
-			}
+			// 抖动收编 timex.AddJitter 单源（pkg#628「三份归一」的最后一处：
+			// retry 与 httpjson 已迁，本仓此前手写内联同一饱和判据且边界已
+			// 漂移——单源判据是「d > MaxInt64-(span-1)」，内联版宽一位）。
+			d = timex.AddJitter(d, int64(p.maxJitter))
 		}
 	}
 	if p.maxDelay > 0 && d > p.maxDelay {
@@ -81,22 +79,21 @@ func retryAfterHint(resp *protocol.Response) (time.Duration, bool) {
 }
 
 // backoff 指数档位 initDelay<<attempts，溢出饱和（见 delay 注释）。
+//
+// 翻倍+饱和公式单源委托 retry.SaturatedBackoff（#283 护栏随单源）：此前本地
+// 逐步判 `d > MaxInt64/2` 与单源的 `>= 1<<62` 判据是同族公式的第二份实现，
+// 护栏边界已出现两种写法——retry #166/#283 修「差一位」的教训正是这种双份
+// 判据的漂移产物。attempt+1 的索引换算：SaturatedBackoff 的 attempt 语义是
+// 「第 attempt 次失败的退避 = initial*2^(attempt-1)」，本函数口径是
+// `initDelay<<attempts`（attempts 从 1 起、首次重试 = 2×initDelay），故传
+// attempts+1 逐档对齐。maxDelay 传 MaxInt64（封顶语义归 delay() 的
+// 「maxDelay<=0 显式不封顶」分支管，SaturatedBackoff 的 maxDelay<=0 是
+// 「返回 initial」，两者不同，不可直接透传）。
 func (p *retryPolicy) backoff(attempts uint) time.Duration {
 	if p.initDelay <= 0 {
 		return 0
 	}
-	// 与 hertz BackOffDelayPolicy 一致把档位钳到 62：再往后必然溢出。
-	if attempts > 62 {
-		attempts = 62
-	}
-	d := p.initDelay
-	for i := uint(0); i < attempts; i++ {
-		if d > time.Duration(math.MaxInt64)/2 {
-			return time.Duration(math.MaxInt64)
-		}
-		d *= 2
-	}
-	return d
+	return retry.SaturatedBackoff(p.initDelay, math.MaxInt64, int(attempts)+1)
 }
 
 // waitRetry 执行一次重试退避等待（#236）：**可被 ctx 取消/超时打断**。
