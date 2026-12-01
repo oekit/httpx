@@ -1,3 +1,6 @@
+## [v0.16.1] — 2026-12-01
+
+- refactor: 重放安全门方法集收编 retry.IdempotentMethod 单源（2026-12-01 弹性族审计条目 4，#129 语义）；backoff 抖动/指数收编单源（#326）同版携带；concurrency/registry 地板随 align 追平
 ## [v0.16.0] — 2026-11-30
 
 - **BREAKING**（refactor）：`Client.Close` 签名从 `Close()` 改为 `Close(ctx context.Context) error`——对齐 org 生命周期硬规则「组件 Close 统一 `Close(ctx) error` 签名 + sync.Once 幂等」（matrix-tools code_pattern_gate B1，2026-11-28 治理波存量燃尽，oekit#262 台账项）。行为注记：释放语义不变（EndpointManager.Stop + hertz CloseIdleConnections，均无阻塞等待窗口，ctx 暂不参与有界化，错误恒 nil）；重复调用收编进 sync.Once。`roundTripper.Close`（NewRoundTripper/StdClient 桥接层）同步改 `Close(ctx context.Context) error`，错误透传底层 Client.Close（恒 nil）。迁移：调用点 `c.Close()` → `c.Close(context.Background())`（或传业务 ctx）；`t.Cleanup(c.Close)` → `t.Cleanup(func() { c.Close(ctx) })`。仓内调用点已同步（含测试）。**已知跨仓消费方**：nns-endpoint/http.go `f.http.Close()`——由主线发版波随 nns-endpoint 迁移。
