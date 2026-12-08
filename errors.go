@@ -18,6 +18,20 @@ var (
 	// 判定名称是否已注册用 codec.GetCodec(name) != nil；本哨兵用于对返回的
 	// error 做 errors.Is 分流。
 	ErrUnknownCodec = errors.New("unknown codec")
+
+	// ErrNoInstances 表示目标服务当前无可用实例（服务缩容到 0 / 已退役，#357）。
+	//
+	// 语义边界：这是**终态**（服务确实没有实例了），不是故障——与「刷新失败」
+	// 的瞬时故障严格区分：后者保留上一份节点快照继续服务（缓存降级），
+	// 前者必须让调用方看见「无实例」，否则 httpx 会继续对最后一份（可能已死）
+	// 的实例拨号，连接错误计熔断失败 → 熔断打开 → 调用方拿到 ErrCircuitOpen，
+	// 「服务下线」被伪装成「熔断故障」，值班分诊方向完全带偏。
+	//
+	// 判定：httpx 把本哨兵与 loadbalance.ErrNoAvailable 一并放进错误链 ⇒
+	// errors.Is 两个判定同时成立——调用方可按 ErrNoInstances 做「服务已下线」
+	// 的降级/告警分流，按 loadbalance.ErrNoAvailable 做「本节点不可用」的
+	// 通用分流（既有分流逻辑零改动）。
+	ErrNoInstances = errors.New("no available instances")
 )
 
 // ServiceError 表示 HTTP 服务调用返回的业务错误。

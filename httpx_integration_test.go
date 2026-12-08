@@ -554,12 +554,19 @@ func TestNNSResolver_ResolveError(t *testing.T) {
 	}
 }
 
+// TestNNSResolver_EmptyInstances 回归（#357）：空实例列表是**终态**
+// （nns 契约：空列表 + nil error = 当前无可用实例，由调用方决定回落），
+// 必须原样透出（空列表 + nil error），不得翻成 error——翻成 error 后 httpx
+// 无法区分终态与瞬时故障，两者都走缓存兜底，缩容到 0 永不传播。
 func TestNNSResolver_EmptyInstances(t *testing.T) {
 	stub := &stubNNSClient{instances: nil}
 	r := NewNNSResolver("svc-a", stub)
-	_, err := r.Resolve(context.Background())
-	if err == nil {
-		t.Fatal("expected error for empty instances, got nil")
+	got, err := r.Resolve(context.Background())
+	if err != nil {
+		t.Fatalf("empty instances must not be an error, got %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("len(endpoints) = %d, want 0", len(got))
 	}
 }
 
