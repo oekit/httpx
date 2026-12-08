@@ -45,7 +45,20 @@ type Node interface {
 // DoneInfo 是调用结束时的回写信息。
 type DoneInfo struct {
 	// Err 是本次调用的最终错误（nil = 成功）。
+	//
+	// 错误归属口径（#355）：**调用方侧**的失败（本地序列化/读文件等构造期
+	// 错误，节点零触达）必须以 nil 回写——非 nil 的 Err 一律被自适应选择器
+	// （p2c）记为节点故障惩罚（1s EWMA），会把「碰巧被选中的节点」降权，	// 一串坏请求就能把 LB 统计打脏。口径与 nns-endpoint #124 确立的红线一致：
+	// 「调用方错误不得惩罚碰巧被选中的节点」（该仓以 nodeFaultErr 归一为 nil）。
 	Err error
+	// CallerFault 标记本次失败为调用方侧错误（节点零触达），且**不产生节点
+	// 样本**：自适应选择器据此跳过采样——请求根本没发出去，「耗时 ≈ 0」不是
+	// 节点的延迟样本，记进去等于把节点标成「极快」（假惩罚换成假优势，
+	// p2c 的流量分布同样被带偏）。
+	//
+	// 与 Err 的关系：调用方侧失败时 Err 已按归属归一为 nil，本字段额外携带
+	// 「本次未触达节点」这一事实。纯新增字段，既有构造与签名均不变。
+	CallerFault bool
 	// BytesSent/BytesReceived 标记是否发生了发送/接收（保留字段）。
 	BytesSent     bool
 	BytesReceived bool
