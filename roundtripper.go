@@ -109,6 +109,9 @@ func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	priority, err := c.guardPriority(ctx)
 	if err != nil {
+		// #356：准入拒绝发生在进链之前，请求级指标完全没有样本 ⇒ 请求面补
+		// 一个可区分的数据点（与封装方法同一口径）。
+		c.recordRequestRejected(req.Method, StatusCodeRejectedPriority)
 		return nil, err
 	}
 	defer c.releasePriority(priority)

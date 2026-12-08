@@ -92,6 +92,10 @@ func (c *Client) doWithLBDone(ctx context.Context, req *protocol.Request, resp *
 func (c *Client) exec(ctx context.Context, method, path, action, failVerb string, buildBody func() (data []byte, contentType string, err error), out any, cd codec.Codec) (int, []byte, error) {
 	priority, err := c.guardPriority(ctx)
 	if err != nil {
+		// #356：准入拒绝发生在进链之前（连 base 中间件都没进），请求级指标
+		// 完全没有样本 ⇒ 准入风暴期间请求面全盲。显式补一个可区分的数据点
+		// （status_code 取准入拒绝哨兵）。
+		c.recordRequestRejected(method, StatusCodeRejectedPriority)
 		return 0, nil, err
 	}
 	defer c.releasePriority(priority)

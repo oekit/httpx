@@ -345,6 +345,13 @@ func WithCircuitBreaker(brk breaker.Breaker) ClientOption {
 					// canonical 引擎两者返回同一哨兵，rejected 计数 + ErrCircuitOpen。
 					if errors.Is(allowErr, breaker.ErrCircuitOpen) {
 						obs.rejected(c)
+						// #356：请求面补一个可区分的数据点——熔断拒绝发生在请求发出
+						// 之前，请求级指标中间件（链内层）根本不会执行，requests_total /
+						// requests_in_flight / request_duration 全无样本 ⇒ 熔断风暴期间
+						// 请求面全盲。显式计入 requests_total（status_code 取拒绝哨兵，
+						// 与成功/传输失败可区分）；in_flight 与 duration 不动（见
+						// setupMetricsMiddleware 的记账口径）。
+						c.recordRequestRejected(string(req.Method()), StatusCodeRejected)
 						return ErrCircuitOpen
 					}
 					// ctx 已取消/超时：调用方收手，不消耗熔断统计，错误原样上抛
