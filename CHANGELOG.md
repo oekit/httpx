@@ -1,3 +1,7 @@
+## [v0.16.2] — 2026-12-08
+
+- fix(lb): buildBody 本地错误按调用方侧归一回写不惩罚选中节点（#355）; fix(metrics): 熔断与准入拒绝在请求面可区分计入（#356）; fix(resolver): 服务缩容到 0 传播为无实例语义错误（#357）; ci(security): 启用 CodeQL 定时扫描（oekit/oekit#388）
+
 ## [v0.16.1] — 2026-12-01
 
 - refactor: 重放安全门方法集收编 retry.IdempotentMethod 单源（2026-12-01 弹性族审计条目 4，#129 语义）；backoff 抖动/指数收编单源（#326）同版携带；concurrency/registry 地板随 align 追平
