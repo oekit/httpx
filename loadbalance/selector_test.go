@@ -253,6 +253,43 @@ func TestSelectorP2CErrorPenalty(t *testing.T) {
 	}
 }
 
+// TestSelectorP2CCallerFault_NoSample 回归（#355）：调用方侧失败（本地
+// 序列化/读文件等，节点零触达）不得污染 p2c 的节点 EWMA——既不记 1s 惩罚，
+// 也不记「耗时 ≈ 0」的假快样本（后者会把节点标成极快，p2c 反把流量往它身上
+// 赶：假惩罚换成假优势，信号同样被污染）。归属口径与 nns-endpoint #124 的
+// nodeFaultErr 一致：调用方错误不构成节点故障。
+func TestSelectorP2CCallerFault_NoSample(t *testing.T) {
+	s := newP2CSelector()
+	nodes := nodesOf("only")
+	ctx := context.Background()
+
+	_, done, err := s.Select(ctx, nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done(ctx, DoneInfo{Err: nil, CallerFault: true})
+
+	s.mu.Lock()
+	ewma := s.ewma["only"]
+	s.mu.Unlock()
+	if ewma != 0 {
+		t.Fatalf("EWMA = %v nanos, want 0（调用方侧失败不得产生节点样本，#355）", ewma)
+	}
+
+	// 负对照：节点/网络故障仍照常惩罚（1s 口径未变）
+	_, done2, err := s.Select(ctx, nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done2(ctx, DoneInfo{Err: errors.New("node down")})
+	s.mu.Lock()
+	ewma2 := s.ewma["only"]
+	s.mu.Unlock()
+	if want := float64(p2cErrorPenalty.Nanoseconds()) * (1 - p2cAlpha); ewma2 < want {
+		t.Fatalf("EWMA = %v nanos, want >= %v（节点故障惩罚口径未变）", ewma2, want)
+	}
+}
+
 // TestSelectorP2CSingleNode 钉住边界：单节点直接返回。
 func TestSelectorP2CSingleNode(t *testing.T) {
 	sel, _ := NewSelector("p2c")

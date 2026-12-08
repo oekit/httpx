@@ -140,9 +140,21 @@ func (s *p2cSelector) pruneEWMALocked(cand []Node) {
 
 // makeDone 组装结果回写：以 done 调用时刻与本次 Select（start）的间隔为采样
 // 更新 EWMA；Err 追加惩罚时长抬升故障节点。
+//
+// CallerFault（调用方侧失败，节点零触达）**不采样**（#355）：请求根本没发
+// 出去，「耗时 ≈ 0」不是节点的延迟样本——记进去等于把节点标成「极快」，
+// p2c 会把流量往它身上赶（把假惩罚换成假优势，信号同样被污染）。归属面与
+// nns-endpoint 的 nodeFaultErr（#124）同口径：调用方错误不构成节点故障。
 func (s *p2cSelector) makeDone(n Node, start time.Time) DoneFunc {
 	addr := n.Address()
 	return func(ctx context.Context, di DoneInfo) {
+		if di.CallerFault {
+			// 无节点样本可采：只转发采集钩子，不动 EWMA
+			if s.cfg != nil && s.cfg.doneHook != nil {
+				s.cfg.doneHook(ctx, n, di)
+			}
+			return
+		}
 		sample := float64(time.Since(start).Nanoseconds())
 		if di.Err != nil {
 			sample += s.penaltyNano

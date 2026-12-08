@@ -240,11 +240,14 @@ func TestUploadBytes_FormShapeAndErrorAction(t *testing.T) {
 	}
 }
 
-// recordingSelector 包装内层 Selector，记录每次 done 回写的最终错误。
+// recordingSelector 包装内层 Selector，记录每次 done 回写的最终错误与
+// 完整 DoneInfo（#355：区分「没回写」与「回写了但 Err 为 nil」——调用方侧
+// 失败按归属归一为 nil 后，只有完整 DoneInfo 能钉住回写事实）。
 type recordingSelector struct {
 	inner loadbalance.Selector
 	mu    sync.Mutex
 	errs  []error
+	infos []loadbalance.DoneInfo
 }
 
 func (s *recordingSelector) Select(ctx context.Context, nodes []loadbalance.Node, opts ...loadbalance.SelectOption) (loadbalance.Node, loadbalance.DoneFunc, error) {
@@ -255,6 +258,7 @@ func (s *recordingSelector) Select(ctx context.Context, nodes []loadbalance.Node
 	return n, func(ctx context.Context, di loadbalance.DoneInfo) {
 		s.mu.Lock()
 		s.errs = append(s.errs, di.Err)
+		s.infos = append(s.infos, di)
 		s.mu.Unlock()
 		if done != nil {
 			done(ctx, di)
@@ -269,6 +273,17 @@ func (s *recordingSelector) lastErr() error {
 		return errNoDoneRecorded
 	}
 	return s.errs[len(s.errs)-1]
+}
+
+// lastInfo 返回最后一次 done 回写的完整 DoneInfo；第二个返回值为 false 表示
+// 「根本没有回写」。
+func (s *recordingSelector) lastInfo() (loadbalance.DoneInfo, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.infos) == 0 {
+		return loadbalance.DoneInfo{}, false
+	}
+	return s.infos[len(s.infos)-1], true
 }
 
 var errNoDoneRecorded = errors.New("no done recorded")
@@ -344,11 +359,17 @@ func TestExecSkeleton_LbDoneSuccessNilErr(t *testing.T) {
 	}
 }
 
-// TestExecSkeleton_LbDoneCalledOnBuildBodyError 回归（#204）：resolveEndpoint
-// 选点**之后**的 buildBody 失败（参数序列化错误）必须回写 lbDone——修复前
-// 该提前 return 直接丢弃句柄，违反 resolveEndpoint「done 需在请求最终结果
-// 确定后调用」契约：Selector（一致性选点、失败节点计数、健康度衰减）拿不到
-// 该次结果，选了点却像没发生过，且此路径可随同一请求重试反复触发。
+// TestExecSkeleton_LbDoneCalledOnBuildBodyError 回归（#204/#355）：
+// resolveEndpoint 选点**之后**的 buildBody 失败（参数序列化错误）必须回写
+// lbDone——修复前该提前 return 直接丢弃句柄，违反 resolveEndpoint「done 需在
+// 请求最终结果确定后调用」契约：Selector（一致性选点、失败节点计数、健康度
+// 衰减）拿不到该次结果，选了点却像没发生过，且此路径可随同一请求重试反复
+// 触发。
+//
+// 错误归属（#355）：buildBody 失败是**调用方侧的本地错误**，节点零触达 ⇒
+// 回写时 Err 必须为 nil（非 nil 的 Err 会被 p2c 记为节点故障惩罚，把「碰巧
+// 被选中的节点」降权——与 nns-endpoint #124 的红线相反），并以 CallerFault
+// 标记「本次未触达节点」。句柄仍须闭合（#204 契约不变）。
 func TestExecSkeleton_LbDoneCalledOnBuildBodyError(t *testing.T) {
 	srvURL, reqs := jsonServer(t, http.StatusOK, `{}`)
 	c, rs := newRecordingClient(t, srvURL)
@@ -359,12 +380,15 @@ func TestExecSkeleton_LbDoneCalledOnBuildBodyError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "marshal body") {
 		t.Fatalf("DoCodec: got %v, want marshal body error", err)
 	}
-	got := rs.lastErr()
-	if got == nil || errors.Is(got, errNoDoneRecorded) {
-		t.Fatalf("buildBody failure must reach lbDone, got %v", got)
+	info, called := rs.lastInfo()
+	if !called {
+		t.Fatalf("buildBody failure must reach lbDone（#204：句柄不得丢弃）")
 	}
-	if !strings.Contains(got.Error(), "marshal body") {
-		t.Errorf("DoneInfo.Err = %v, want the buildBody error itself", got)
+	if info.Err != nil {
+		t.Errorf("DoneInfo.Err = %v, want nil（调用方侧本地错误不得按节点故障回写，#355）", info.Err)
+	}
+	if !info.CallerFault {
+		t.Errorf("DoneInfo.CallerFault = false, want true（调用方侧失败须标记未触达节点）")
 	}
 	select {
 	case <-reqs:
@@ -432,12 +456,15 @@ func TestExecSkeleton_LbDoneCalledOnBuildBodyError_AllEntries(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want %q", err, tc.wantErr)
 			}
-			got := rs.lastErr()
-			if got == nil || errors.Is(got, errNoDoneRecorded) {
-				t.Fatalf("构造期失败必须回写 lbDone（#239），got %v", got)
+			info, called := rs.lastInfo()
+			if !called {
+				t.Fatalf("构造期失败必须回写 lbDone（#239）")
 			}
-			if !strings.Contains(got.Error(), tc.wantErr) {
-				t.Errorf("DoneInfo.Err = %v, want 携带 %q 的构造期错误本身", got, tc.wantErr)
+			if info.Err != nil {
+				t.Errorf("DoneInfo.Err = %v, want nil（调用方侧本地错误不得按节点故障回写，#355）", info.Err)
+			}
+			if !info.CallerFault {
+				t.Errorf("DoneInfo.CallerFault = false, want true")
 			}
 			select {
 			case <-reqs:

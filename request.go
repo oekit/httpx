@@ -113,12 +113,24 @@ func (c *Client) exec(ctx context.Context, method, path, action, failVerb string
 		data, contentType, berr := buildBody()
 		if berr != nil {
 			// #204：选点已发生，回写句柄不得丢弃——buildBody 失败（参数序列化/
-			// 校验错误）同样以该错误回写，否则依赖 DoneFunc 的 Selector
+			// 校验错误）同样必须回写，否则依赖 DoneFunc 的 Selector
 			// （一致性选点、失败节点计数、健康度衰减）拿不到该次结果，且此
 			// 路径可随同一请求重试反复触发、反馈缺口非单次噪声。契约见
 			// resolveEndpoint godoc：done 需在请求最终结果确定后调用。
+			//
+			// #355：错误归属修正——buildBody 失败是**调用方侧的本地错误**
+			// （JSON 序列化失败、os.ReadFile 读不到本地文件），节点零触达，
+			// 不是节点故障：此前以非 nil 的 Err 回写，p2c 对「碰巧被选中的节点」
+			// 记 1s EWMA 惩罚，一串坏请求把 LB 统计打脏，p2c 的「慢节点撬流」
+			// 信号被假惩罚淹没。与 nns-endpoint #124 确立的红线一致：「调用方错误
+			// 不得惩罚碰巧被选中的节点」（该仓以 nodeFaultErr 归一为 nil）。
+			//
+			// 归属归一为「非节点故障」（Err: nil），同时标记 CallerFault：
+			// 自适应选择器据此不采样——请求没发出去，「耗时 ≈ 0」不是节点的
+			// 延迟样本（否则等于把节点标成「极快」，流量反而往它身上赶）。
+			// 句柄仍须闭合（#204 契约不变）。
 			if lbDone != nil {
-				lbDone(ctx, loadbalance.DoneInfo{Err: berr})
+				lbDone(ctx, loadbalance.DoneInfo{Err: nil, CallerFault: true})
 			}
 			return 0, nil, berr
 		}
