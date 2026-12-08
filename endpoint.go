@@ -40,6 +40,11 @@ func joinEndpoint(base, path string) string {
 //     loadbalance.ErrNoAvailable）。此前返回相对 path，scheme 为空在传输层
 //     报 unsupported protocol ""——把「无实例」掩盖成协议错误，调用方无法
 //     做无实例降级/告警，errors.Is(ErrNoAvailable) 永不成立。
+//
+// 「无可用实例」终态（服务缩容到 0 / 退役，#357）单独成路：**不回落 baseURL**，
+// 直接返回可分流的无实例语义错误（errors.Is 判定 ErrNoInstances，且同时
+// 判定 loadbalance.ErrNoAvailable）——终态不是「选点失败」，回退会把
+// 「服务下线」重新伪装成「拨一个死地址」。
 func (c *Client) resolveEndpoint(ctx context.Context, path string) (string, loadbalance.DoneFunc, error) {
 	if c.endpointManager == nil {
 		if c.baseURL != "" {
@@ -50,6 +55,13 @@ func (c *Client) resolveEndpoint(ctx context.Context, path string) (string, load
 
 	endpoint, done, err := c.endpointManager.Pick(ctx, path)
 	if err != nil || endpoint == "" {
+		// 「无可用实例」终态（服务缩容到 0 / 退役，#357）：**不回退 baseURL**。
+		// 回退会把终态重新伪装成「拨一个死地址」的连接错误，并掩盖「服务已
+		// 下线」这一可分流语义——调用方需要它做降级/告警（errors.Is 判定
+		// ErrNoInstances）。
+		if pkgerrors.Is(err, ErrNoInstances) {
+			return "", nil, pkgerrors.Wrapf(err, "httpx: %s: no available instances for %q", c.service, path)
+		}
 		if c.baseURL != "" {
 			// 选点失败（无可用节点）：回退 baseURL 直连，保持历史降级行为
 			return joinEndpoint(c.baseURL, path), nil, nil

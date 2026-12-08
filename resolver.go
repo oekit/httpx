@@ -22,6 +22,18 @@ var httpLog = logx.Delegating("httpx")
 // ServiceResolver 服务发现解析器接口。
 type ServiceResolver interface {
 	// Resolve 解析服务名称，返回可用的 endpoint 列表。
+	//
+	// 返回值契约（#357，与 nns 的 client/discover.go 契约对齐——「空列表 +
+	// nil error 表示当前无可用实例，由调用方决定回落」）：
+	//   - 返回 error：**瞬时故障**（注册中心不可用/超时/网络抖动）。httpx 保留
+	//     上一份节点快照继续服务（缓存降级），本次刷新不算失败终态；
+	//   - 返回空列表 + nil error：**终态**——服务当前确实没有可用实例（缩容
+	//     到 0 / 已退役）。httpx 清空节点快照并向上游报「无实例」语义错误
+	//     （errors.Is(err, ErrNoInstances)），不再对最后一份（可能已死）的
+	//     实例继续拨号。
+	//
+	// 瞬时抖动**必须**以 error 表达：用空列表表达「暂时拿不到」会被 httpx 当
+	// 成终态清空节点集，把一次抖动放大成全量无实例。
 	Resolve(ctx context.Context) ([]string, error)
 }
 
@@ -31,6 +43,10 @@ type ServiceResolver interface {
 // 仅实现 ServiceResolver 的 resolver 等权合成（权重 1、无元数据）。
 type InstanceResolver interface {
 	// ResolveInstances 解析服务名称，返回实例列表。
+	//
+	// 返回值契约与 ServiceResolver.Resolve 同源（#357）：error = 瞬时故障
+	// 保留缓存快照；空列表 + nil error 为终态「当前无可用实例」，清空
+	// 快照并上报 ErrNoInstances。
 	ResolveInstances(ctx context.Context) ([]registry.Instance, error)
 }
 
@@ -71,13 +87,28 @@ func SelectorNodes(insts []registry.Instance) []loadbalance.Node {
 	)
 }
 
+// staleFactor 是缓存快照的 stale 上界系数（#357）：连续刷新失败时快照最多
+// 保留 staleFactor × 刷新周期，超过即丢弃——「服务已下线但注册中心持续报错」
+// 不再由陈旧节点无限期兜底（此前 cachedNodes 没有任何 TTL/失效机制）。
+const staleFactor = 5
+
 // EndpointManager endpoint 管理器：动态刷新节点快照 + 缓存降级，
 // 选择经 loadbalance.Selector 完成。
 type EndpointManager struct {
-	resolver      ServiceResolver
-	selector      loadbalance.Selector
-	nodes         []loadbalance.Node
-	cachedNodes   []loadbalance.Node
+	resolver    ServiceResolver
+	selector    loadbalance.Selector
+	nodes       []loadbalance.Node
+	cachedNodes []loadbalance.Node
+	// refreshedAt 是当前节点快照的刷新时刻（stale 上界判定用，#357）——
+	// 快照的年龄从最近一次**成功**刷新起算，刷新失败不改写它。
+	refreshedAt time.Time
+	// noInstances 标记最近一次刷新判定为「无可用实例」终态（#357）：
+	// 终态下 Pick 返回 ErrNoInstances（可分流），而非泛化的「无候选」。
+	noInstances bool
+	// staleAfter 是缓存快照的 stale 上界（0 = 不设上界；否则 = staleFactor ×
+	// 刷新周期，#357）——连续刷新失败超过该时长即丢弃快照，不让陈旧节点
+	// 无限期兜底。
+	staleAfter    time.Duration
 	mu            sync.RWMutex
 	refreshTicker *time.Ticker
 	stopRefresh   chan struct{}
@@ -100,6 +131,11 @@ func NewEndpointManager(resolver ServiceResolver, selector loadbalance.Selector,
 		resolver:    resolver,
 		selector:    selector,
 		stopRefresh: make(chan struct{}),
+	}
+	// 缓存快照的 stale 上界（#357）：修复前 cachedNodes 没有任何 TTL/失效机制，
+	// 「服务已下线但注册中心持续报错」会永远停留在最后一份实例上。
+	if refreshInterval > 0 {
+		m.staleAfter = staleFactor * refreshInterval
 	}
 
 	// 启动动态刷新
@@ -143,7 +179,16 @@ func (m *EndpointManager) refreshLoop(ctx context.Context) {
 }
 
 // refreshNodes 刷新节点快照：优先走实例视图（权重/元数据贯通），
-// 否则字符串端点等权合成；失败时保留现有快照（缓存降级）。
+// 否则字符串端点等权合成。
+//
+// 两种「拿不到节点」的语义严格区分（#357）：
+//   - resolver 返回 error ⇒ **瞬时故障** ⇒ 保留现有快照（缓存降级，行为不变）；
+//   - resolver 返回空列表 + nil error ⇒ **终态：服务当前无可用实例**（缩容
+//     到 0 / 已退役）⇒ 清空快照并标记无实例终态，让调用方拿到「无实例」语义
+//     错误，而不是继续拨最后一份（可能已死）的实例。
+//
+// 终态必须清空：保留旧快照 = 继续对已死实例拨号 → 连接错误计熔断失败 →
+// 熔断打开 → 调用方拿到 ErrCircuitOpen，「服务下线」被伪装成「熔断故障」。
 func (m *EndpointManager) refreshNodes(ctx context.Context) {
 	if m.resolver == nil {
 		return
@@ -153,22 +198,30 @@ func (m *EndpointManager) refreshNodes(ctx context.Context) {
 	if ir, ok := m.resolver.(InstanceResolver); ok {
 		insts, err := ir.ResolveInstances(ctx)
 		if err != nil {
-			httpLog.Warn("refresh instances failed, using cached", logx.ErrKey, err)
+			if errors.Is(err, ErrNoInstances) {
+				m.clearNodes("resolver reported no instances")
+				return
+			}
+			m.keepCachedOnFailure("refresh instances failed", err)
 			return
 		}
 		if len(insts) == 0 {
-			httpLog.Warn("refresh instances returned empty list, using cached")
+			m.clearNodes("no instances available")
 			return
 		}
 		nodes = SelectorNodes(insts)
 	} else {
 		endpoints, err := m.resolver.Resolve(ctx)
 		if err != nil {
-			httpLog.Warn("refresh endpoints failed, using cached", logx.ErrKey, err)
+			if errors.Is(err, ErrNoInstances) {
+				m.clearNodes("resolver reported no instances")
+				return
+			}
+			m.keepCachedOnFailure("refresh endpoints failed", err)
 			return
 		}
 		if len(endpoints) == 0 {
-			httpLog.Warn("refresh endpoints returned empty list, using cached")
+			m.clearNodes("no endpoints available")
 			return
 		}
 		nodes = NodesFromEndpoints(endpoints)
@@ -177,9 +230,50 @@ func (m *EndpointManager) refreshNodes(ctx context.Context) {
 	m.mu.Lock()
 	m.nodes = nodes
 	m.cachedNodes = nodes
+	m.refreshedAt = time.Now()
+	m.noInstances = false
 	m.mu.Unlock()
 
 	httpLog.Debug("refreshed nodes", "count", len(nodes))
+}
+
+// clearNodes 清空节点快照并标记「无可用实例」终态（#357）。
+//
+// 服务缩容到 0 / 退役时必须清空：保留旧快照等于让 httpx 继续对已死实例拨号，
+// 连接错误计熔断失败 → 熔断打开 → 调用方拿到 ErrCircuitOpen，「服务下线」
+// 被伪装成「熔断故障」，值班分诊方向完全带偏。
+func (m *EndpointManager) clearNodes(reason string) {
+	m.mu.Lock()
+	m.nodes = nil
+	m.cachedNodes = nil
+	m.noInstances = true
+	m.refreshedAt = time.Time{}
+	m.mu.Unlock()
+	httpLog.Warn("service has no available instances, node snapshot cleared", "reason", reason)
+}
+
+// keepCachedOnFailure 刷新失败（瞬时故障）时保留现有快照（缓存降级），
+// 快照超龄（stale 上界）则丢弃（#357）。
+//
+// stale 上界 = staleFactor × 刷新周期：连续刷新失败说明这份快照已不可信，
+// 无限期兜底会让「服务已下线但注册中心只报错」永远留在旧节点上。短时抖动
+// （未超龄）仍按历史行为缓存兜底，不清空节点集。
+func (m *EndpointManager) keepCachedOnFailure(reason string, err error) {
+	if m.snapshotStale() {
+		m.clearNodes(reason + " and cached snapshot stale")
+		return
+	}
+	httpLog.Warn(reason+", using cached", logx.ErrKey, err)
+}
+
+// snapshotStale 判定当前快照是否已超过 stale 上界（无快照/未设上界 ⇒ false）。
+func (m *EndpointManager) snapshotStale() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.staleAfter <= 0 || m.refreshedAt.IsZero() {
+		return false
+	}
+	return time.Since(m.refreshedAt) > m.staleAfter
 }
 
 // NodesFromEndpoints 把字符串端点列表合成为等权节点（权重 1、无元数据）。
@@ -221,6 +315,10 @@ func (m *EndpointManager) SetNodes(nodes []loadbalance.Node) {
 	defer m.mu.Unlock()
 	m.nodes = cp
 	m.cachedNodes = cp
+	// 手工注入的快照是当前可信视图：清掉「无实例」终态标记并重置快照年龄
+	// （stale 上界从此刻起算，#357）。
+	m.noInstances = false
+	m.refreshedAt = time.Now()
 }
 
 // Pick 选择一个节点地址，返回地址与结果回写句柄（调用结束后以最终
@@ -229,6 +327,12 @@ func (m *EndpointManager) SetNodes(nodes []loadbalance.Node) {
 func (m *EndpointManager) Pick(ctx context.Context, key string) (string, loadbalance.DoneFunc, error) {
 	nodes := m.GetNodes()
 	if len(nodes) == 0 {
+		if m.noInstancesState() {
+			// 终态：服务当前无可用实例（缩容到 0 / 退役）——语义错误上抛，
+			// 不再对最后一份（可能已死）的实例继续拨号（#357）。错误链同时
+			// 带上 loadbalance.ErrNoAvailable，既有分流逻辑零改动。
+			return "", nil, fmt.Errorf("%w: %w", ErrNoInstances, loadbalance.ErrNoAvailable)
+		}
 		return "", nil, loadbalance.ErrNoAvailable
 	}
 	n, done, err := m.selector.Select(ctx, nodes, loadbalance.WithKey(key))
@@ -236,6 +340,13 @@ func (m *EndpointManager) Pick(ctx context.Context, key string) (string, loadbal
 		return "", nil, err
 	}
 	return n.Address(), done, nil
+}
+
+// noInstancesState 判定当前是否处于「无可用实例」终态（#357）。
+func (m *EndpointManager) noInstancesState() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.noInstances
 }
 
 // Stop 停止刷新。
@@ -290,13 +401,22 @@ func (r *NNSResolver) ResolveInstances(ctx context.Context) ([]registry.Instance
 		return nil, errors.Wrapf(err, "nns resolve %s", r.serviceName)
 	}
 	if len(instances) == 0 {
-		return nil, errors.Newf("nns resolve %s: no instances available", r.serviceName)
+		// 空列表 + nil error = 「当前无可用实例」（nns 契约，见
+		// nns/client/discover.go：空列表 + nil error 表示当前无可用实例，
+		// 由调用方决定回落）——这是**终态**（服务缩容到 0 / 已退役），不是故障。
+		// 修复前此处把空列表翻成 error，EndpointManager 无法区分终态与瞬时
+		// 故障（两者都走「保留缓存」），缩容到 0 永不传播（#357）。
+		return []registry.Instance{}, nil
 	}
 	return instances, nil
 }
 
 // Resolve 解析服务名称，返回地址列表（丢弃权重与元数据；地址 scheme 从
 // 实例 Metadata 取，缺省 "http"，#90）。
+//
+// 返回值契约与 ResolveInstances 一致（#357）：error = 瞬时故障（httpx 保留
+// 缓存快照）；空列表 + nil error = 终态「当前无可用实例」（httpx 清空快照
+// 并上报 ErrNoInstances）。
 func (r *NNSResolver) Resolve(ctx context.Context) ([]string, error) {
 	instances, err := r.ResolveInstances(ctx)
 	if err != nil {
