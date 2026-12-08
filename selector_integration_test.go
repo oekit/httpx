@@ -128,15 +128,18 @@ func TestSelectorFallbackToBaseURL(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// 空 NNS 实例列表 → refreshNodes 保留空快照 → Pick 回退 baseURL
-	stub := &stubNNSClient{instances: []registry.Instance{}} // GetInstances 返回空但不报错
+	// 注册中心瞬时故障（GetInstances 返回 error）→ 刷新失败保留缓存 → 无节点 →
+	// Pick 报「无候选」→ 回退 baseURL 直连（选点失败的通用降级口径）。
+	//
+	// 注：终态「服务缩容到 0」（空列表 + nil error）**不回退** baseURL——
+	// 见 #357 与 TestClient_ScaledToZero_DoesNotFallbackToBaseURL。
+	stub := &stubNNSClient{err: context.DeadlineExceeded}
 	sel, _ := loadbalance.NewSelector("roundrobin")
 	c := MustNewClient("fb-svc", WithBaseURL(srv.URL), WithNNS("fb-svc", stub), WithSelector(sel))
 	defer c.Close(context.Background())
 
 	status, _, err := c.DoDetail(context.Background(), http.MethodGet, "/", nil)
-	// 实例列表为空时 NNSResolver.ResolveInstances 返回错误 → 刷新保留缓存 →
-	// Pick 无节点 → 回退 baseURL 直连 → 请求成功
+	// 选点失败（注册中心故障、尚无任何节点）→ 回退 baseURL 直连 → 请求成功
 	if err != nil {
 		t.Fatalf("fallback to baseURL failed: %v", err)
 	}

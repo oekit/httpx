@@ -90,9 +90,14 @@ func TestEndpointManager_RefreshErrorKeepsCached(t *testing.T) {
 	}
 }
 
-// TestEndpointManager_RefreshEmptyKeepsCached 回归（#171）：resolver 返回空
-// 列表时保留现有快照（空 != 下线成空转，缓存降级语义）。
-func TestEndpointManager_RefreshEmptyKeepsCached(t *testing.T) {
+// TestEndpointManager_RefreshEmpty_ClearsSnapshot 回归（#357，行为变更）：
+// resolver 返回**空列表 + nil error** 是终态「当前无可用实例」（nns 契约）⇒
+// 清空节点快照并标记无实例终态，让调用方拿到可分流的 ErrNoInstances。
+//
+// 修复前此处保留缓存（#171 口径「空 != 下线」）：服务缩容到 0 时 httpx 继续
+// 拨最后一份（可能已死）的实例，连接错误计熔断失败 → 熔断打开 → 调用方拿到
+// ErrCircuitOpen，「服务下线」被伪装成「熔断故障」。
+func TestEndpointManager_RefreshEmpty_ClearsSnapshot(t *testing.T) {
 	m := NewEndpointManager(nil, nil, 0)
 	defer m.Stop()
 	m.SetNodes(NodesFromEndpoints([]string{"http://10.0.0.1:8080"}))
@@ -101,13 +106,17 @@ func TestEndpointManager_RefreshEmptyKeepsCached(t *testing.T) {
 	m.resolver = r
 	m.refreshNodes(context.Background())
 
-	if got := m.GetNodes(); len(got) != 1 || got[0].Address() != "http://10.0.0.1:8080" {
-		t.Errorf("empty resolver result must keep cached nodes, got %v", got)
+	if got := m.GetNodes(); len(got) != 0 {
+		t.Errorf("empty resolver result must clear the snapshot (no-instances terminal state), got %v", got)
+	}
+	if _, _, err := m.Pick(context.Background(), "/x"); !errors.Is(err, ErrNoInstances) {
+		t.Errorf("Pick err = %v, want ErrNoInstances", err)
 	}
 }
 
-// TestEndpointManager_InstanceResolverErrorAndEmpty 回归（#171）：实例视图
-// 路径的报错/空列表分支同样走缓存降级。
+// TestEndpointManager_InstanceResolverErrorAndEmpty 回归（#171/#357）：实例
+// 视图路径的报错分支走缓存降级（瞬时故障，行为不变）；空列表分支是终态
+// 「当前无可用实例」⇒ 清空快照。
 func TestEndpointManager_InstanceResolverErrorAndEmpty(t *testing.T) {
 	m := NewEndpointManager(nil, nil, 0)
 	defer m.Stop()
@@ -121,8 +130,11 @@ func TestEndpointManager_InstanceResolverErrorAndEmpty(t *testing.T) {
 
 	m.resolver = &stubInstanceResolver{empty: true}
 	m.refreshNodes(context.Background())
-	if got := m.GetNodes(); len(got) != 1 {
-		t.Errorf("instance resolver empty list must keep cached nodes, got %d", len(got))
+	if got := m.GetNodes(); len(got) != 0 {
+		t.Errorf("instance resolver empty list must clear the snapshot, got %d", len(got))
+	}
+	if _, _, err := m.Pick(context.Background(), "/x"); !errors.Is(err, ErrNoInstances) {
+		t.Errorf("Pick err = %v, want ErrNoInstances", err)
 	}
 }
 
