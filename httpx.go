@@ -278,6 +278,28 @@ func (c *Client) targetLabel() string {
 	return *p
 }
 
+// setupMetricsMiddleware 装配请求级指标中间件。
+//
+// 注册位次：追加到 c.mw **末尾** ⇒ hertz 链语义（首个中间件最外层）下它位于
+// c.mw 内层，熔断中间件（注册更早）在其外层。#356 评估过「把本中间件移到
+// c.mw 头部」的方案，结论是**不移动**、改为在拒绝分支显式补点：
+//
+//   - 移到头部能自然覆盖熔断拒绝，但拒绝会连带进入 request_duration 直方图
+//     （拒绝耗时 ≈ 0）⇒ P95/P99 被拉向 0，制造「服务变快」的假象；时延直方图
+//     的语义是「真实出站请求的耗时」，不该混入根本没发出去的请求；
+//   - 留在原位 + 显式补点：请求面口径见下，既有指标语义（成功请求的计时
+//     起点、in-flight 配对）完全不变。
+//
+// 记账口径（godoc 承诺）：
+//   - requests_total{service,target,method,status_code}：每次出站请求尝试记
+//     一次；status_code 取值：真实 HTTP 状态码（成功）、"0"（传输层失败 /
+//     无状态码，panic 同口径）、StatusCodeRejected（熔断拒绝）、
+//     StatusCodeRejectedPriority（分级准入拒绝）；
+//   - requests_in_flight{service,target,method}：仅统计进入传输面的请求——
+//     熔断/准入拒绝不进链，不计入（拒绝瞬间完成，in_flight 恒 0 是正确语义，
+//     不是「看不见」）；
+//   - request_duration_seconds{service,target,method}：仅观测真实出站请求的
+//     耗时（拒绝不进链，不观测）。
 func (c *Client) setupMetricsMiddleware() {
 	c.mw = append(c.mw, func(next client.Endpoint) client.Endpoint {
 		return func(ctx context.Context, req *protocol.Request, resp *protocol.Response) (err error) {
@@ -303,6 +325,18 @@ func (c *Client) setupMetricsMiddleware() {
 			return err
 		}
 	})
+}
+
+// recordRequestRejected 在请求面记录一次「未发出网络请求」的拒绝（#356）。
+//
+// 调用点：熔断拒绝（ErrCircuitOpen）与分级准入拒绝（ErrPriorityUnavailable）
+// ——两处都在请求发出之前短路，请求级指标中间件根本不会被执行，请求面此前
+// 完全看不到它们（熔断风暴/准入风暴期间 requests_total 纹丝不动）。
+func (c *Client) recordRequestRejected(method, statusCode string) {
+	if c.metrics == nil {
+		return
+	}
+	c.metrics.recordRejected(c.service, c.targetLabel(), method, statusCode)
 }
 
 // Hertz 返回底层 Hertz Client 实例，用于直接操作。

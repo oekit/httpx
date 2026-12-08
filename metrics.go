@@ -13,6 +13,22 @@ import (
 // 所有未指定 target 的请求会聚到同一 series，避免高基数标签爆炸。
 const defaultTargetLabel = "default"
 
+// 请求面 status_code 标签的拒绝哨兵取值（#356）：
+//
+// 拒绝发生在请求发出**之前**（熔断拒绝、分级准入拒绝），没有响应可取状态码，
+// 故用非数值哨兵与其它取值区分：
+//   - 成功请求：真实 HTTP 状态码（"200" / "404" …）；
+//   - 传输层失败：无状态码，记 "0"（既有口径，见 setupMetricsMiddleware）；
+//   - 熔断拒绝：StatusCodeRejected；
+//   - 分级准入拒绝：StatusCodeRejectedPriority。
+const (
+	// StatusCodeRejected 是熔断拒绝（ErrCircuitOpen）的 status_code 取值。
+	StatusCodeRejected = "rejected"
+	// StatusCodeRejectedPriority 是分级准入拒绝（ErrPriorityUnavailable）的
+	// status_code 取值。
+	StatusCodeRejectedPriority = "rejected_priority"
+)
+
 // defaultDurationBuckets 是 request_duration_seconds 的桶边界（#238）：
 // prom.DefBuckets（上界 10s）+ 20s + 30s，上界对齐**缺省读超时 30s**
 // （NewClient 的 client.WithClientReadTimeout(30 * time.Second)）。
@@ -106,6 +122,22 @@ func (m *clientMetrics) recordRequestEnd(service, target, method, statusCode str
 	m.requestsInFlight.WithLabelValues(labels...).Dec()
 	m.requestsTotal.WithLabelValues(append(labels, statusCode)...).Inc()
 	m.requestDuration.WithLabelValues(labels...).Observe(duration.Seconds())
+}
+
+// recordRejected 记录一次「未发出网络请求」的拒绝（熔断拒绝 / 准入拒绝，#356）。
+//
+// 记账口径：
+//   - requests_total **计入**：被拒绝的出站请求也是请求面看得见的尝试量——
+//     熔断风暴期间请求面纹丝不动，容量告警（挂 requests_total）全程无信号。
+//     status_code 取拒绝哨兵值，与成功（真实状态码）、传输失败（"0"）可区分；
+//   - requests_in_flight **不动**：请求从未进入传输面，没有在飞样本可回退；
+//   - request_duration **不观测**：没有真实耗时样本，把拒绝耗时塞进时延直方图
+//     会把 P95/P99 拉向 0，制造「服务变快」的假象。
+func (m *clientMetrics) recordRejected(service, target, method, statusCode string) {
+	if target == "" {
+		target = defaultTargetLabel
+	}
+	m.requestsTotal.WithLabelValues(service, target, method, statusCode).Inc()
 }
 
 // statusCodeStr 将 HTTP 状态码转为字符串。

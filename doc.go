@@ -91,6 +91,13 @@
 //   - {ns}_request_duration_seconds{service, target, method}
 //   - {ns}_requests_in_flight{service, target, method}
 //
+// 记账口径（拒绝也在请求面可见，#356）：
+//   - requests_total 记每次出站请求尝试，status_code 取值为：真实 HTTP 状态码
+//     （成功）、"0"（传输层失败/无状态码）、StatusCodeRejected（熔断拒绝）、
+//     StatusCodeRejectedPriority（分级准入拒绝）；
+//   - requests_in_flight 与 request_duration 只覆盖真正进入传输面的请求——
+//     熔断/准入拒绝发生在发请求之前，不计在飞、不观测耗时。
+//
 // 同一 Registry + namespace 下创建多个 Client 是安全的：同名指标自动复用
 // 已注册的 collector。禁止 host/IP/port/path 等高基数 label。
 //
