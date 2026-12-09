@@ -126,4 +126,6 @@
 //	    log.Printf("service: %s, action: %s, code: %d, message: %s",
 //	        svcErr.Service, svcErr.Action, svcErr.Code, svcErr.Message)
 //	}
+//
+// 生命周期: Experimental
 package httpx
