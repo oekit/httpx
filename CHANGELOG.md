@@ -1,3 +1,7 @@
+## [v0.16.3] — 2026-12-10
+
+- feat(api-lifecycle): 接入 API 生命周期清单与门禁（--check-compat-doc）（#370）; ci(security): 启用 CodeQL 定时扫描（oekit/oekit#388）; build: 矩阵依赖地板对齐（#363）
+
 ## [v0.16.2] — 2026-12-08
 
 - fix(lb): buildBody 本地错误按调用方侧归一回写不惩罚选中节点（#355）; fix(metrics): 熔断与准入拒绝在请求面可区分计入（#356）; fix(resolver): 服务缩容到 0 传播为无实例语义错误（#357）; ci(security): 启用 CodeQL 定时扫描（oekit/oekit#388）
