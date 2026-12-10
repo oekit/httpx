@@ -9,7 +9,7 @@ require (
 	github.com/oekit/metrics v0.4.4
 	github.com/oekit/pkg v0.76.0
 	github.com/oekit/registry v0.11.5
-	github.com/oekit/tracing v0.6.1
+	github.com/oekit/tracing v0.7.0
 	github.com/prometheus/client_golang v1.25.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
