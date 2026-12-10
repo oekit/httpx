@@ -1,0 +1,55 @@
+# httpx API 生命周期清单
+#
+# 口径单源见 oekit/matrix-tools/docs/api-lifecycle-guide.md
+# （三档分级、breaking 定义、since 复算公式、嵌套模块边界与 symbols remove 纪律）。
+#
+# 双面设计（与 redisx / etcdx / middleware / pkg 等仓的 api-lifecycle.yaml 同源、
+# 独立成册）：本文件既是「声明面」（每个生产包的稳定性分级 + 定级理由，供消费方
+# 与 AI 对齐），也是「可执行面」（由 matrix-tools 的门禁脚本逐条校验，违反即红）。
+#
+#   1. 清单里登记的每个包，其**包注释标记**必须与本清单的 level 一致——
+#      「文档里写了但代码里没改」的漂移在门禁处变红；
+#   2. 清单必须覆盖**全部生产包**（新增包不登记 = 门禁报「未登记」）；
+#   3. Deprecated 条目必须给 replacement（完整符号路径）且该符号必须真实存在。
+#
+# 为什么清单住本仓、门禁住 matrix-tools：判定逻辑放治理仓，本仓只留声明面
+# （清单 + 包注释标记 + docs/api-compat.md），消费方依赖图不受影响。
+#
+# since 口径（口径书第二节单一公式）：since = 当前级别承诺的起点 =
+# 该包最后一次已公告 breaking 之后的下一个已发布版本；若该包自落地以来从未
+# 有过 breaking，则取该包首次落地的已发布版本。本仓无嵌套模块（仅根 go.mod），
+# 版本线为顶层 vX.Y.Z。定级两把尺：实测下游生产消费方计数 + 历史 breaking
+# 与判据成熟度，两个事实均写入 reason（消费方为零的包默认 Experimental；
+# 消费面广且判据面定型才 Stable）。
+#
+# 「实测消费方」口径（可复算）：oekit 工作区（/Users/zhangyi/XiaomiMiMoProjects/oekit）
+# 除 httpx 自身外的全部 git 仓，逐仓扫 HEAD 源码里 "github.com/oekit/httpx"
+# 及其子包的 Go import（生产与 _test.go 分列）；伞仓 oekit 的 matrix.go 只有
+# BOM 元数据字符串，不是 import，不计入。计数单位是「消费方仓数」+「import
+# 文件数」。跨 org 消费方按治理台账口径为零（matrix-tools/scripts/
+# cross_org_consumers.json 登记的候选仓零命中）。
+
+version: 1
+
+packages:
+  # ── 全部 Experimental（3 个）：跨 org 消费方为零、org 内仅 nns-endpoint 一仓
+  #    窄消费面，且根包判据面 v0.16.0 双 BREAKING 刚收口，未达「消费面广 + 定型」
+  #    的 Stable 尺 ──
+  - pkg: .
+    level: Experimental
+    since: v0.16.1
+    reason: HTTP 客户端纪律单源根包（Client/DoCodec、选项族 WithCircuitBreaker/WithSafeDial/WithRetryConfig、resolver Endpoints/NNS 寻址、SSRF 防护、net/http 桥接 NewRoundTripper/StdClient、ServiceError 错误面，包名 httpx）。按本清单口径实测消费方 1 个仓：生产 2 个 import 文件（nns-endpoint：http.go、errors.go）+ 测试 1 个文件（factory_test.go；伞仓 oekit 仅 BOM require v0.16.2 无 import 伴随，matrix.go 元数据字符串不计；跨 org 候选仓按治理台账口径零命中）。破坏史密集但已收口：v0.8.12 BREAKING NewClient 改 (T, error) + MustNewClient（#83）、v0.11.0 BREAKING 删无实现占位 WithDebug()（#161）、v0.12.0 BREAKING 熔断指标迁 ObserveBreakerStateTyped（metrics v0.4.0 地板）、v0.15.0 refactor(resolver)! 删 SetEndpoints 并入 SetNodes（#302）、v0.16.0 BREAKING 双发（Client.Close/roundTripper.Close 统一 Close(ctx) error 对齐 org 硬规则 + 熔断双引擎合一 WithCircuitBreaker 改收 breaker.Breaker，#312）为最后已公告 breaking（nns-endpoint 撞点已随发版波同 train 迁移）；v0.16.1/v0.16.2 仅地板/文档收口。故稳定承诺自 v0.16.1（最后 breaking v0.16.0 的下一发布版）起算；消费面单仓窄 + 判据面刚定型，首个窗口后再评估转 Stable。
+  - pkg: codec
+    level: Experimental
+    since: v0.4.0
+    reason: 注册制请求/响应编解码器（Codec 接口 + RegisterCodec/GetCodec，json 内置、form v0.5.0 增补；Client.DoCodec 按 codecName 序列化、按响应 Content-Type 反查）。按本清单口径实测消费方 0 个仓 0 个 import 文件——零生产下游按口径书默认 Experimental，升级风险自负。破坏史：v0.4.0 随负载均衡重构同版首发，此后无已公告 breaking（v0.8.x 的 form 整数位宽越界报错/逗号分隔切片/omitempty 空名 tag 回退均为向类型注释已声明语义收敛的修复）⇒ since 取首次落地发布版 v0.4.0。首个真实消费方接手后再评估转 Stable。
+  - pkg: loadbalance
+    level: Experimental
+    since: v0.4.1
+    reason: 负载均衡策略单源（Selector 形态参照 go-kratos selector：Node 携带完整实例信息、round_robin/random/weighted + p2c EWMA 自适应、WithFilter 元数据过滤、DoneFunc 结果回写；本包不 import 任何实例类型或框架，registry.Instance 由调用方经 NodesFrom 泛型适配器构造）。按本清单口径实测消费方 1 个仓：生产 3 个 import 文件（nns-endpoint：balancer_cache.go、grpc.go、http.go）+ 测试 4 个文件（grpc_test.go、grpc_roundtrip_test.go、factory_close_test.go、factory_test.go）。破坏史：v0.4.0 BREAKING 包重写为 Selector 形态（删 Balancer/Instance/ToInstances/New/NewRoundRobin/NewRandom/NewWeighted，无兼容路径）为最后已公告 breaking；v0.5.0 p2c 属显式 additive，v0.8.9 采样起点随 done 闭包走（#108）为收敛修复。故稳定承诺自 v0.4.1（最后 breaking v0.4.0 的下一发布版）起算；消费面单仓 + 跨 org 为零，未达「消费面广」尺，维持 Experimental。
+
+# 本波无 Deprecated 包，也无已标 // Deprecated: 的导出符号——symbols 段留空。
+# symbol 级退役登记口径（与 packages 段分工）：源码有 // Deprecated: 标记就必须
+# 在此注册 since/remove/reason/replacement 四件套；remove 为承诺删除的最晚版本，
+# 最新顶层 tag ≥ remove 而符号仍在 ⇒ 门禁判红。
+symbols:
