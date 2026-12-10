@@ -5,6 +5,8 @@
 // json 内置注册；form/protobuf 等按需 RegisterCodec 扩展。
 //
 // 实现必须并发安全：Codec 的方法会被并发调用。
+//
+// 生命周期: Experimental
 package codec
 
 import (

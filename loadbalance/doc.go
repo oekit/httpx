@@ -17,4 +17,6 @@
 // 本包不 import 任何实例类型或框架——registry.Instance 等由调用方经
 // NodesFrom 泛型适配器（字段闭包映射）构造 Node。nns-endpoint 等上层包
 // 与 httpx 根包复用本实现。
+//
+// 生命周期: Experimental
 package loadbalance

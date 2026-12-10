@@ -1,0 +1,119 @@
+# API 兼容策略与生命周期分级
+
+> 口径单源见 oekit/matrix-tools/docs/api-lifecycle-guide.md
+> （三档分级、breaking 定义、since 复算公式、嵌套模块边界与 symbols remove 纪律）；
+> 本文件是其在本仓的实例化，字段语义以单源口径书为准。
+
+> 写给两拨人：**消费方开发者**——升级 httpx 前想知道「哪个包敢随便升、哪个
+> 要读 CHANGELOG」；**改本仓的 AI 代理与维护者**——改代码前先知道「这个级别
+> 允许我改什么」。
+>
+> 本文件是 `api-lifecycle.yaml` 的**口径书**：分级的语义在这里定义，清单登记
+> 事实，机器门禁保证两边不漂。
+
+## 三档分级
+
+| 级别 | 承诺什么 | 消费方该怎么用 |
+|---|---|---|
+| **Stable** | 同一 minor 线内只允许 additive（新增导出符号、新增方法且给零值默认实现、新增错误值）；跨 minor 需要破坏性变更时，先走降级流程（降为 Experimental + 公告）再改 | 可以直接升级；升 minor 时读 CHANGELOG 的 BREAKING 段 |
+| **Experimental** | 可随时改、删、拆，不承诺任何兼容；升级风险自负 | 锁版本；用到就包一层自己的适配层 |
+| **Deprecated** | 本身仍按 Stable 兼容，但必须给替代符号与迁移路径；删除只发生在 minor 版本边界，且 CHANGELOG 必须带 BREAKING 段 | 立刻迁到 replacement，别等删 |
+
+**降级是承诺的兑现方式，不是违约**：一个 Stable 包要改坏行为时，正确做法是先
+降为 Experimental 并在 CHANGELOG 公告，而不是直接改——直接改才是违约。
+
+## 什么算 breaking
+
+```
+breaking = 改已有导出符号的签名 / 改可观测语义 / 改默认值 / 删导出符号
+```
+
+不算 breaking 的（additive 允许）：
+
+- 新增导出符号、新增方法（且新方法给零值默认实现，零值调用方不受影响）；
+- 新增错误值（调用方按 `errors.Is` 判定，未识别的错误值走默认分支）；
+- 内部实现替换（等价、不改变可观测行为的重写）与性能优化；
+- 向文档已声明语义收敛的 bug 修复（fail-fast 收口到既有构造期契约、修复
+  TOCTOU/假放行等正确性缺陷）。
+
+算 breaking 的：
+
+- 已有导出符号改签名（哪怕参数可选化）；
+- 改可观测语义（错误分类、返回哨兵、键形态、降级路径、告警路由等）；
+- 删导出符号；
+- 改默认值（调用方不传就走的那个值——默认值是对外承诺的一部分）。
+
+## 本仓承诺
+
+本仓无嵌套模块（仅根 `go.mod`），生产包共 3 个，清单全覆盖。
+下表 `since` 列即**承诺起点**（当前级别承诺自哪一版起生效），与
+`api-lifecycle.yaml` 逐行严格一致（`--check-compat-doc` 门禁核对）：
+
+| 包 | 级别 | since | 说明 |
+|---|---|---|---|
+| `.`（包名 `httpx`） | Experimental | v0.16.1 | HTTP 客户端纪律单源根包：nns-endpoint 单仓窄消费面 + v0.16.0 双 BREAKING 刚收口，不承诺兼容 |
+| `codec` | Experimental | v0.4.0 | 注册制编解码器（json 内置 + form）：生产消费方为零，不承诺兼容 |
+| `loadbalance` | Experimental | v0.4.1 | 负载均衡 Selector 单源（round_robin/random/weighted/p2c）：nns-endpoint 单仓消费，未达「消费面广」尺 |
+
+本波无 Deprecated 包，也无已标 `// Deprecated:` 的导出符号，`symbols` 段留空。
+后续符号退役按四件套登记（`since` / `remove` / `reason` / `replacement`），
+`remove` 到期未删即门禁红。
+
+## 分级依据（2026-12-10 实测）
+
+定级不靠拍脑袋，逐包核两把尺：**实测下游消费方** + **历史 breaking**。
+
+消费方口径：`/Users/zhangyi/XiaomiMiMoProjects/oekit` 下除 `httpx` 自身外的
+全部 git 仓，逐仓扫 HEAD 源码里 `github.com/oekit/httpx` 及其子包的 Go import
+（生产 import 与 `_test.go` 分列；伞仓 `oekit/matrix.go` 的 BOM 元数据字符串
+不算 import）；「仓数 + import 文件数」均写入 `api-lifecycle.yaml` 的
+`reason`。跨 org 消费方按治理台账口径为零（matrix-tools/scripts/
+cross_org_consumers.json 登记的候选仓零命中）。`since` 逐包按口径书第二节
+单一公式复算（最后已公告 breaking 的下一发布版；从无 breaking 则取首次落地
+发布版）。
+
+- **根包 `.`**：1 个消费仓——生产 2 个 import 文件（nns-endpoint：http.go、
+  errors.go）+ 测试 1 个（factory_test.go）。破坏史密集但已收口：v0.8.12
+  `NewClient` 改 `(T, error)`（#83）、v0.11.0 删 `WithDebug()`（#161）、
+  v0.12.0 熔断指标迁 `ObserveBreakerStateTyped`、v0.15.0 删 `SetEndpoints`
+  并入 `SetNodes`（#302）、v0.16.0 双 BREAKING（`Close(ctx) error` 统一 +
+  熔断双引擎合一 `WithCircuitBreaker(brk breaker.Breaker)`，#312；已知跨仓
+  撞点 nns-endpoint 已随发版波同 train 迁移）为最后已公告 breaking；
+  v0.16.1/v0.16.2 仅地板/文档收口 ⇒ 消费面单仓窄 + 判据面刚定型 ⇒
+  **Experimental**，承诺自 **v0.16.1**（最后 breaking v0.16.0 的下一发布版）
+  起算。
+- **codec**：0 仓 / 0 文件 ⇒ **Experimental**；v0.4.0 随负载均衡重构同版
+  首发，此后无已公告 breaking ⇒ `since` 取首次落地发布版 **v0.4.0**。
+- **loadbalance**：1 个消费仓——生产 3 个 import 文件（nns-endpoint：
+  balancer_cache.go、grpc.go、http.go）+ 测试 4 个（grpc_test.go、
+  grpc_roundtrip_test.go、factory_close_test.go、factory_test.go）。
+  v0.4.0 BREAKING 包重写为 Selector 形态（删 Balancer 家族，无兼容路径）为
+  最后已公告 breaking；v0.5.0 p2c 显式 additive ⇒ 判据面 v0.4.0 定型至今，
+  但消费面单仓 + 跨 org 为零，未达「消费面广」尺 ⇒ **Experimental**，承诺
+  自 **v0.4.1**（最后 breaking 的下一发布版）起算。
+
+> 口径边界：本表只统计 oekit 工作区内可复算的 Go import。矩阵外的下游若出现，
+> 应先把该仓纳入同一口径统计，再按「有真实下游 + 接口面定型」评估晋升，而不是
+> 凭感知把 Experimental 提前写成 Stable。
+
+## 门禁怎么跑
+
+```bash
+# 判据脚本住治理仓 matrix-tools；本仓 data/matrix_tools_ref 钉不可变 SHA
+python3 <matrix-tools>/scripts/api_lifecycle_gate.py --repo . --check-compat-doc
+```
+
+本仓 CI 的 `api-lifecycle` job 按 `data/matrix_tools_ref` 声明的 40 位 commit
+SHA 取判据脚本（不按分支名取源），再跑门禁（含 `--check-compat-doc`，核对本
+文件承诺表与 `api-lifecycle.yaml` 的 level / since 逐行一致）+ 门禁自测。判据
+覆盖三面：清单 ↔ 包注释 `// 生命周期: <级别>` 标记 ↔ 全部生产包目录，双向判
+差；新增包不登记、标记缺失/重复/与清单不一致、since 形态非法、reason 为空都
+会判红。
+
+## 新增/变更包的纪律
+
+- 新增生产包 ⇒ 同步登记 `api-lifecycle.yaml` + 在 package doc 紧邻 `package`
+  声明前的注释块加且仅加一行 `// 生命周期: <级别>`；
+- 改 Stable 包的导出签名或可观测语义 ⇒ 先按降级流程处理（降 Experimental +
+  CHANGELOG 公告），或把变更攒到下一个 minor 并在 CHANGELOG 写 BREAKING；
+- 删包 ⇒ 同步删清单登记（门禁会报幽灵登记）。
