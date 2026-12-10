@@ -25,10 +25,10 @@
 // 创建客户端（构造失败显式返回 error，与 gormx.Open 等家族构造器一致，
 // #83）：
 //
-//	client, err := ehttp.NewClient("user-service",
-//	    ehttp.WithBaseURL("http://user-service:8080"),
-//	    ehttp.WithTimeout(5*time.Second),
-//	    ehttp.WithTracePropagation(),
+//	client, err := httpx.NewClient("user-service",
+//	    httpx.WithBaseURL("http://user-service:8080"),
+//	    httpx.WithTimeout(5*time.Second),
+//	    httpx.WithTracePropagation(),
 //	)
 //	if err != nil {
 //	    return err
@@ -58,8 +58,8 @@
 // 升级、chunked 大响应）会静默掐断长流（症状是连接被远端/代理切断，
 // 极难归因到客户端读超时）。流式场景必须显式关读超时：
 //
-//	client, err := ehttp.NewClient("k8s-proxy",
-//	    ehttp.WithStream(), // 关读超时 + 保留拨号超时（#87）
+//	client, err := httpx.NewClient("k8s-proxy",
+//	    httpx.WithStream(), // 关读超时 + 保留拨号超时（#87）
 //	)
 //
 // 超时语义族：WithTimeout(d) 同时覆盖拨号与读取（各以 d 为独立上限，
@@ -82,8 +82,8 @@
 //
 // 使用 WithMetrics 启用 Prometheus 指标：
 //
-//	client, err := ehttp.NewClient("user-service",
-//	    ehttp.WithMetrics(metrics.Registry, "myservice"),
+//	client, err := httpx.NewClient("user-service",
+//	    httpx.WithMetrics(metrics.Registry, "myservice"),
 //	)
 //
 // 指标包括（namespace 未显式指定时前缀为 http_client）：
@@ -106,8 +106,8 @@
 // 使用 WithCircuitBreaker 启用熔断保护（实例由调用方以矩阵规范引擎
 // concurrency/breaker 构造——同一熔断器可跨 Client/GetBreaker 共享）：
 //
-//	client := ehttp.MustNewClient("user-service",
-//	    ehttp.WithCircuitBreaker(breaker.NewBreaker("user-service",
+//	client := httpx.MustNewClient("user-service",
+//	    httpx.WithCircuitBreaker(breaker.NewBreaker("user-service",
 //	        breaker.WithConsecutiveFailures(6),
 //	        breaker.WithCooldown(30*time.Second),
 //	    )),
@@ -121,7 +121,7 @@
 //
 // 返回 ServiceError 类型，包含服务名、操作、状态码和响应体：
 //
-//	var svcErr *ehttp.ServiceError
+//	var svcErr *httpx.ServiceError
 //	if errors.As(err, &svcErr) {
 //	    log.Printf("service: %s, action: %s, code: %d, message: %s",
 //	        svcErr.Service, svcErr.Action, svcErr.Code, svcErr.Message)
