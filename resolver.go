@@ -117,9 +117,23 @@ type EndpointManager struct {
 }
 
 // NewEndpointManager 创建 endpoint 管理器。
-// selector 为 nil 时回退 roundrobin；refreshInterval > 0 且 resolver 非空时
+// selector 为 nil 时回退 roundrobin；resolver 非空且 refreshInterval > 0 时
 // 启动刷新循环。
+//
+// 构造期校验（#400）：**resolver 非 nil 且 refreshInterval <= 0 直接 panic**——
+// 此前静默返回一个没有刷新循环的 manager，动态发现彻底停摆（连首次刷新都
+// 不发生），节点恒空、请求全数失败或回落静态端点，且零报错零线索。这与
+// WithRefreshInterval 对非正值的构造期拒绝（#276）不同律的缺口只暴露在直调
+// 构造器面（Client 路径经 setDynamicResolver 固定 30s、WithRefreshInterval
+// 校验正值，不会触达）。本构造器的既有失败形态是 panic（selector 创建失败
+// 同口径），非法输入沿用该形态 fail-fast。确实只想静态使用 resolver 注入的
+// 初始节点集：传 nil resolver，或经 EndpointManager.SetNodes 手工维护快照。
 func NewEndpointManager(resolver ServiceResolver, selector loadbalance.Selector, refreshInterval time.Duration) *EndpointManager {
+	if resolver != nil && refreshInterval <= 0 {
+		panic(fmt.Sprintf(
+			"httpx: NewEndpointManager: resolver 非 nil 时 refreshInterval 必须为正，got %s——0/负值不会启动刷新循环，动态发现彻底停摆（连首次刷新都不发生）；静态面请传 nil resolver，动态面请传正值或经 WithRefreshInterval 配置",
+			refreshInterval))
+	}
 	if selector == nil {
 		var err error
 		selector, err = loadbalance.NewSelector("")
@@ -382,6 +396,14 @@ type NNSResolver struct {
 // 报无节点，且无任何「刷新已停」的信号。构造期 fail-fast 让配置错误
 // 启动即暴露。经 WithNNS 使用时构造错误走 NewClient 的 error 返回
 // （见 WithNNS），不升级为进程死亡。
+//
+// # 构造器形态钉注（#400）
+//
+// 本构造器是 **panic 形态**（历史 API，保持签名不动）：非法输入直接 panic
+// 而非返回 error。仓内形态地图：error 形态 = NewClient（并列 MustNewClient）、
+// NewSelector/NewConsistentHashSelector；panic 形态 = 本构造器、
+// NewPriorityQueue、NewEndpointManager（selector 回退创建失败）。新调用方
+// 需要可判错形态时经 option 路径（WithNNS）使用。
 func NewNNSResolver(serviceName string, nnsClient NNSClient) *NNSResolver {
 	if nnsClient == nil {
 		panic("httpx: NewNNSResolver requires non-nil nnsClient")
@@ -476,6 +498,13 @@ type PriorityQueue struct {
 //   - capacity < 0 直接 panic（make 的运行期 panic，无原因说明）。
 //
 // 非法值在构造期 panic 并指明原因，不等到运行期静默阻塞。
+//
+// # 构造器形态钉注（#400）
+//
+// 本构造器是 **panic 形态**（历史 API，保持签名不动）：非法输入直接 panic
+// 而非返回 error。仓内形态地图：error 形态 = NewClient（并列 MustNewClient）、
+// NewSelector/NewConsistentHashSelector；panic 形态 = 本构造器、
+// NewNNSResolver、NewEndpointManager（selector 回退创建失败）。
 func NewPriorityQueue(capacity int) *PriorityQueue {
 	if capacity < 1 {
 		panic(fmt.Sprintf("httpx: NewPriorityQueue capacity must be >= 1, got %d（WithPriorityQueue 配置缺省/为零时请显式传 1）", capacity))

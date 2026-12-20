@@ -3,6 +3,7 @@ package httpx
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -213,5 +214,62 @@ func TestEndpointManager_StopIdempotentAndStopsRefreshing(t *testing.T) {
 	time.Sleep(120 * time.Millisecond)
 	if got := r.calls.Load(); got != calls {
 		t.Errorf("resolver called %d → %d after Stop, refresh loop must exit (#171)", calls, got)
+	}
+}
+
+// TestNewEndpointManager_ResolverRequiresPositiveInterval 回归（#400）：直调
+// 构造器传 resolver 非 nil 且 refreshInterval <= 0 时构造期 panic——此前
+// 静默返回一个没有刷新循环的 manager，动态发现彻底停摆（连首次刷新都不
+// 发生）且零报错。与 WithRefreshInterval 的构造期拒绝（#276）同律。
+func TestNewEndpointManager_ResolverRequiresPositiveInterval(t *testing.T) {
+	for _, d := range []time.Duration{0, -1, -time.Second} {
+		func() {
+			defer func() {
+				r := recover()
+				if r == nil {
+					t.Errorf("NewEndpointManager(resolver, nil, %v) = no panic, want fail-fast（静默不刷新面）", d)
+					return
+				}
+				msg, ok := r.(string)
+				if !ok {
+					t.Fatalf("panic value should be string, got %T", r)
+				}
+				if !strings.Contains(msg, "refreshInterval") {
+					t.Errorf("panic message should name refreshInterval, got: %s", msg)
+				}
+				if !strings.Contains(msg, "停摆") {
+					t.Errorf("panic message should explain the stall semantics, got: %s", msg)
+				}
+			}()
+			m := NewEndpointManager(&countingResolver{}, nil, d)
+			m.Stop()
+		}()
+	}
+}
+
+// TestNewEndpointManager_NilResolverZeroIntervalStillLegal 钉住 #400 不误伤：
+// resolver 为 nil（纯静态 selector 面，不依赖刷新周期）时零值/负值 interval
+// 维持既有行为——不 panic、manager 可用。
+func TestNewEndpointManager_NilResolverZeroIntervalStillLegal(t *testing.T) {
+	for _, d := range []time.Duration{0, -time.Second, 30 * time.Second} {
+		m := NewEndpointManager(nil, nil, d)
+		if got := m.GetNodes(); len(got) != 0 {
+			t.Errorf("GetNodes = %v, want empty for nil resolver", got)
+		}
+		m.Stop()
+	}
+}
+
+// TestNewEndpointManager_PositiveIntervalStillRefreshes 钉住 #400 不误伤：
+// resolver + 正值 interval 的既有刷新面不回退（构造后首轮刷新即发生）。
+func TestNewEndpointManager_PositiveIntervalStillRefreshes(t *testing.T) {
+	r := &countingResolver{}
+	m := NewEndpointManager(r, nil, 20*time.Millisecond)
+	defer m.Stop()
+
+	waitFor(t, func() bool { return r.calls.Load() >= 1 }, 2*time.Second)
+	nodes := m.GetNodes()
+	if len(nodes) != 1 || nodeAddrs(nodes)[0] != "http://10.0.0.1:8080" {
+		t.Errorf("nodes = %v, want first refresh result", nodeAddrs(nodes))
 	}
 }

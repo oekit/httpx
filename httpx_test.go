@@ -108,6 +108,70 @@ func TestWithTimeout_DefaultsKeptWithoutOption(t *testing.T) {
 	}
 }
 
+// TestNewClient_DefaultWriteTimeout 回归（#400）：NewClient 缺省补写超时 30s
+// ——此前只设拨号/读 30s，hertz 的 WriteTimeout 零值语义 = 不限，慢接收端下
+// 写操作可无限期挂住（读有硬顶、写没有的超时面不对称）。缺省三段对称。
+func TestNewClient_DefaultWriteTimeout(t *testing.T) {
+	c := MustNewClient("test")
+	if got := c.Hertz().GetOptions().WriteTimeout; got != 30*time.Second {
+		t.Errorf("default WriteTimeout = %v, want 30s (#400: hertz zero value means unlimited)", got)
+	}
+}
+
+// TestWithWriteTimeout_Lands 钉住 #400 一等入口：显式值落位且覆盖缺省
+// （缺省段在前、显式在后，hertz 末位生效）；与 WithTimeout 互不覆盖——
+// WithTimeout 只落拨号/读，写相独立。
+func TestWithWriteTimeout_Lands(t *testing.T) {
+	c := MustNewClient("test", WithWriteTimeout(5*time.Second))
+	if got := c.Hertz().GetOptions().WriteTimeout; got != 5*time.Second {
+		t.Errorf("WriteTimeout = %v, want 5s (#400)", got)
+	}
+
+	// 与 WithTimeout 组合：拨号/读落 3s，写落显式值（独立旋钮）
+	c2 := MustNewClient("test", WithTimeout(3*time.Second), WithWriteTimeout(8*time.Second))
+	opts := c2.Hertz().GetOptions()
+	if opts.DialTimeout != 3*time.Second || opts.ReadTimeout != 3*time.Second {
+		t.Errorf("dial=%v read=%v, want both 3s (WithTimeout scope unchanged)", opts.DialTimeout, opts.ReadTimeout)
+	}
+	if opts.WriteTimeout != 8*time.Second {
+		t.Errorf("WriteTimeout = %v, want 8s (independent knob)", opts.WriteTimeout)
+	}
+
+	// 仅 WithTimeout：写相保持缺省 30s（语义族边界不变）
+	c3 := MustNewClient("test", WithTimeout(3*time.Second))
+	if got := c3.Hertz().GetOptions().WriteTimeout; got != 30*time.Second {
+		t.Errorf("WriteTimeout = %v, want default 30s when only WithTimeout is set", got)
+	}
+}
+
+// TestWithWriteTimeout_NonPositiveRejected 回归（#169/#400 同律）：负值/零按
+// net 包契约「negative or zero means no timeout」会把写超时静默退化为无限
+// 等待——构造期 fail-fast（#83 constructErr 口径），文案指向逃生舱。
+func TestWithWriteTimeout_NonPositiveRejected(t *testing.T) {
+	for _, d := range []time.Duration{-1, -time.Second, 0} {
+		c, err := NewClient("svc", WithWriteTimeout(d))
+		if err == nil {
+			if c != nil {
+				c.Close(context.Background())
+			}
+			t.Errorf("WithWriteTimeout(%v) = nil error, want construct error (#400)", d)
+			continue
+		}
+		if !strings.Contains(err.Error(), "d must be > 0") {
+			t.Errorf("WithWriteTimeout(%v) error = %v, want guidance message", d, err)
+		}
+		if !strings.Contains(err.Error(), "WithHertzOption") {
+			t.Errorf("WithWriteTimeout(%v) error = %v, want escape-hatch pointer (WithHertzOption)", d, err)
+		}
+	}
+	// 非法值不得部分装配：报错后 hzOpts 无该选项
+	c := &Client{}
+	WithWriteTimeout(-1)(c)
+	if len(c.hzOpts) != 0 {
+		t.Errorf("WithWriteTimeout(-1) appended %d hertz options before failing, want 0", len(c.hzOpts))
+	}
+}
+
 func TestWithBearerToken(t *testing.T) {
 	c := MustNewClient("test", WithBearerToken("my-token"))
 	if c.client == nil {

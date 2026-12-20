@@ -128,9 +128,14 @@ func NewClient(service string, opts ...ClientOption) (*Client, error) {
 		return nil, c.constructErr
 	}
 
+	// 缺省三超时对称（#400）：拨号/读 30s 之上补写超时 30s——hertz 的
+	// WriteTimeout 零值语义 = 不限，慢接收端下写操作此前可无限期挂住
+	// （读有硬顶、写没有的超时面不对称）。缺省段在前、调用方 hzOpts 在后，
+	// WithWriteTimeout/WithHertzOption 显式值按 hertz 末位生效覆盖缺省。
 	hzOpts := append([]config.ClientOption{
 		client.WithDialTimeout(30 * time.Second),
 		client.WithClientReadTimeout(30 * time.Second),
+		client.WithWriteTimeout(30 * time.Second),
 	}, c.hzOpts...)
 	// 拨号器**末位兜底**装配（#74）：hertz 的 client.WithTLSConfig 会无条件
 	// 覆盖 o.Dialer = standard.NewDialer()——WithTLSSkipVerify 之类的 TLS 选项
