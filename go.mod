@@ -5,11 +5,11 @@ go 1.26.0
 require (
 	github.com/cloudwego/hertz v0.10.6
 	github.com/oekit/concurrency v0.51.0
-	github.com/oekit/logx v0.15.1
-	github.com/oekit/metrics v0.4.4
+	github.com/oekit/logx v0.16.0
+	github.com/oekit/metrics v0.5.0
 	github.com/oekit/pkg v0.85.0
 	github.com/oekit/registry v0.11.5
-	github.com/oekit/tracing v0.7.0
+	github.com/oekit/tracing v0.8.0
 	github.com/prometheus/client_golang v1.25.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
