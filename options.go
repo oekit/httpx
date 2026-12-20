@@ -57,8 +57,8 @@ func WithBaseURL(u string) ClientOption {
 // 语义边界（超时语义族，另见 #87 的流式说明）：
 //   - 覆盖面 = DialTimeout + ReadTimeout，各以 d 为独立上限（不是串行叠加
 //     的总预算；与标准库 http.Client{Timeout} 的全生命周期覆盖不同——
-//     TLS 握手计入拨号阶段，写超时不单独设，可经逃生舱
-//     WithHertzOption(client.WithWriteTimeout(d)) 补充）；
+//     TLS 握手计入拨号阶段，写超时不在此列，经一等入口 WithWriteTimeout(d)
+//     单独调（#400）；
 //   - 仅想调读超时、保留 30s 拨号上限：WithHertzOption(client.WithClientReadTimeout(d))；
 //   - 仅想调拨号：WithHertzOption(client.WithDialTimeout(d))；
 //   - 拨号预算在自定义拨号器形态下的边界（#151）：WithSafeDial 全程透传（拨号
@@ -84,6 +84,33 @@ func WithTimeout(d time.Duration) ClientOption {
 			client.WithDialTimeout(d),
 			client.WithClientReadTimeout(d),
 		)
+	}
+}
+
+// WithWriteTimeout 设置写超时上限（#400）。
+//
+// 此前写超时无一等入口：NewClient 缺省只设拨号/读 30s，hertz 的 WriteTimeout
+// 零值语义 = 不限——慢接收端下写操作可无限期挂住，读有 30s 硬顶、写没有的
+// 超时面不对称。v0.16.x 起 NewClient 缺省补写超时 30s（与拨号/读上界对称），
+// 本选项用于显式调优：
+//
+//	c, err := httpx.NewClient("svc", httpx.WithWriteTimeout(10*time.Second))
+//
+// d <= 0 是构造期非法值（#169 同律）：net 包契约「negative or zero means no
+// timeout」会把写超时静默退化为无限等待，与本仓「预算有上界」的缺省承诺
+// 相反——NewClient 构造期显式报错（#83 constructErr 口径），不静默放行。
+// 真要关写超时经逃生舱 WithHertzOption(client.WithWriteTimeout(0)) 显式声明。
+//
+// 与 WithTimeout 互不覆盖：WithTimeout 只落拨号/读两相（见其文档「覆盖面」），
+// 写相独立；流式（WithStream）只关读超时，写超时上限对逐块写无影响。
+func WithWriteTimeout(d time.Duration) ClientOption {
+	return func(c *Client) {
+		if d <= 0 {
+			c.setConstructErr(pkgerrors.Newf(
+				"httpx: WithWriteTimeout: d must be > 0, got %s——负值/零会把写超时静默退化为无限等待（net 包契约 negative or zero means no timeout）；缺省写超时为 30s，确需不限经逃生舱 WithHertzOption(client.WithWriteTimeout(0)) 显式声明", d))
+			return
+		}
+		c.hzOpts = append(c.hzOpts, client.WithWriteTimeout(d))
 	}
 }
 

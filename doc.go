@@ -20,6 +20,20 @@
 //   - DoOnce：client 可注入的低阶一次性请求原语（构造→发出→读尽→返回
 //     status/body；无重试/熔断，弹性语义单点在引擎层）
 //
+// # 构造器形态速览（#400）
+//
+// 仓内构造器两种失败形态并存（历史演化，选型时按此对齐预期）：
+//
+//   - error 形态（构造失败返回 error，可判错不中断进程）：NewClient（并列
+//     panic 版 MustNewClient）、loadbalance.NewSelector/NewConsistentHashSelector；
+//   - panic 形态（构造期非法输入 fail-fast，编程错误零容忍）：NewNNSResolver
+//     （nil client）、NewPriorityQueue（capacity < 1）、NewEndpointManager
+//     （resolver 非 nil 且 refreshInterval <= 0，#400）及其 selector 回退创建失败。
+//
+// 各构造器 godoc 已钉注自身形态；新调用方需要可判错形态时走 option 路径
+// （WithNNS/WithSelector/WithPriorityQueue），构造错误统一汇入 NewClient 的
+// error 返回（#83 constructErr 口径）。
+//
 // # 快速接入
 //
 // 创建客户端（构造失败显式返回 error，与 gormx.Open 等家族构造器一致，
@@ -53,7 +67,8 @@
 //
 // # 流式响应与超时语义
 //
-// 默认配置注入 30s 拨号/读超时——**只适合短请求**。读超时是「响应必须
+// 默认配置注入 30s 拨号/读/写三段超时（#400 起写超时与拨号/读对称，此前
+// 写超时不设 = hertz 零值不限）——**只适合短请求**。读超时是「响应必须
 // 在 30s 内读完」的硬顶，对流式响应（SSE 转发、k8s proxy 长连接、WS
 // 升级、chunked 大响应）会静默掐断长流（症状是连接被远端/代理切断，
 // 极难归因到客户端读超时）。流式场景必须显式关读超时：
@@ -64,9 +79,9 @@
 //
 // 超时语义族：WithTimeout(d) 同时覆盖拨号与读取（各以 d 为独立上限，
 // 非全生命周期总预算）；仅调读/拨号单项经 WithHertzOption
-// (client.WithClientReadTimeout / WithDialTimeout)；写超时经
-// WithHertzOption(client.WithWriteTimeout)。流式的总时长预算由调用方经
-// ctx 控制。
+// (client.WithClientReadTimeout / WithDialTimeout)；写超时经一等入口
+// WithWriteTimeout(d)（#400，缺省 30s 与拨号/读对称）。流式的总时长预算由
+// 调用方经 ctx 控制。
 //
 // # 出站 SSRF 防护
 //

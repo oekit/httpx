@@ -79,7 +79,10 @@ func TestNNSResolver_EmptyInstances_IsTerminalState(t *testing.T) {
 // 缩容到 0 的传播链（#357）：快照清空 + Pick 返回可分流的 ErrNoInstances。
 func TestEndpointManager_ScaledToZero_ClearsSnapshotAndReportsNoInstances(t *testing.T) {
 	stub := &mutableNNSClient{instances: []registry.Instance{{IP: "10.0.0.1", Port: 8080}}}
-	m := NewEndpointManager(NewNNSResolver("svc", stub), nil, 0)
+	// #400 起 resolver 非 nil 时 refreshInterval 必须为正（构造期 panic 挡
+	// 「静默不刷新面」）；测试改为「长周期 + 手动驱动 refreshNodes」的确定性
+	// 形态——首轮后台刷新与手动刷新读同一份 stub 状态，结果收敛，Stop 兜底。
+	m := NewEndpointManager(NewNNSResolver("svc", stub), nil, time.Hour)
 	defer m.Stop()
 	ctx := context.Background()
 
@@ -109,7 +112,8 @@ func TestEndpointManager_ScaledToZero_ClearsSnapshotAndReportsNoInstances(t *tes
 // 不变（#357）：resolver 报错 ⇒ 保留缓存快照（缓存降级），不进入终态。
 func TestEndpointManager_TransientFailure_KeepsCachedNodes(t *testing.T) {
 	stub := &mutableNNSClient{instances: []registry.Instance{{IP: "10.0.0.1", Port: 8080}}}
-	m := NewEndpointManager(NewNNSResolver("svc", stub), nil, 0)
+	// #400 同款确定性形态（见 ScaledToZero 用例注释）：长周期 + 手动驱动。
+	m := NewEndpointManager(NewNNSResolver("svc", stub), nil, time.Hour)
 	defer m.Stop()
 	ctx := context.Background()
 

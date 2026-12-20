@@ -3,6 +3,7 @@ package httpx
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/oekit/httpx/loadbalance"
 	"github.com/oekit/registry"
@@ -25,8 +26,10 @@ func TestInstanceResolver_WeightPropagation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// interval=0 不启动后台刷新；直接触发一次同步刷新
-	m := NewEndpointManager(r, sel, 0)
+	// #400 起 resolver 非 nil 时 refreshInterval 必须为正（构造期 panic 挡
+	// 「静默不刷新面」）；测试改为「长周期 + 手动驱动 refreshNodes」的确定性
+	// 形态（静态 stub 下首轮后台刷新与手动刷新结果一致，Stop 兜底）。
+	m := NewEndpointManager(r, sel, time.Hour)
 	defer m.Stop()
 	m.refreshNodes(context.Background())
 
@@ -59,7 +62,8 @@ func TestInstanceResolver_WeightPropagation(t *testing.T) {
 func TestStaticResolver_EqualWeightFallback(t *testing.T) {
 	r := NewStaticResolver([]string{"http://10.0.0.1:8080", "http://10.0.0.2:8080"})
 	sel, _ := loadbalance.NewSelector(loadbalance.StrategyWeighted)
-	m := NewEndpointManager(r, sel, 0)
+	// #400 同款确定性形态（见 WeightPropagation 用例注释）：长周期 + 手动驱动。
+	m := NewEndpointManager(r, sel, time.Hour)
 	defer m.Stop()
 	m.refreshNodes(context.Background())
 
