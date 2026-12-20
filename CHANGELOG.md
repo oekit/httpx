@@ -1,3 +1,9 @@
+## [v0.17.0] — 2026-12-20
+
+- fix: NewClient 缺省补 WithWriteTimeout 30s（此前 hertz 零值=写不限，读有硬顶写没有）+ 一等入口 WithWriteTimeout（d≤0 构造期拒绝，WithHertzOption 逃生舱）；NewEndpointManager 对 resolver≠nil 且 refreshInterval≤0 构造期 fail-fast（此前静默构建永不刷新面）；构造器形态 godoc 钉注（httpx#400）
+
+关联问题单：httpx#400。
+
 ## [v0.16.3] — 2026-12-10
 
 - feat(api-lifecycle): 接入 API 生命周期清单与门禁（--check-compat-doc）（#370）; ci(security): 启用 CodeQL 定时扫描（oekit/oekit#388）; build: 矩阵依赖地板对齐（#363）
