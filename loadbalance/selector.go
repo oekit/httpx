@@ -59,9 +59,6 @@ type DoneInfo struct {
 	// 与 Err 的关系：调用方侧失败时 Err 已按归属归一为 nil，本字段额外携带
 	// 「本次未触达节点」这一事实。纯新增字段，既有构造与签名均不变。
 	CallerFault bool
-	// BytesSent/BytesReceived 标记是否发生了发送/接收（保留字段）。
-	BytesSent     bool
-	BytesReceived bool
 }
 
 // DoneFunc 在本次调用的最终结果确定后回调（含重试、熔断等出口包装）；
@@ -107,27 +104,12 @@ func WithDoneHook(fn func(ctx context.Context, n Node, di DoneInfo)) SelectorOpt
 	return func(c *selectorConfig) { c.doneHook = fn }
 }
 
-// NormalizeSelectorName 将历史别名归一为规范策略名：
-//
-//	"round_robin"          → "roundrobin"
-//	"weighted_round_robin" → "weighted"
-//	其他名称原样返回
-func NormalizeSelectorName(name string) string {
-	switch name {
-	case "round_robin":
-		return StrategyRoundRobin
-	case "weighted_round_robin", "weighted_random":
-		return StrategyWeighted
-	default:
-		return name
-	}
-}
-
-// NewSelector 按策略名创建 Selector。接受规范名或别名（自动归一）；
-// 空名称回退为 roundrobin；未知名称报错。
+// NewSelector 按规范策略名创建 Selector。只接受规范名（StrategyRoundRobin /
+// StrategyRandom / StrategyWeighted / StrategyP2C）；历史别名（round_robin /
+// weighted_round_robin / weighted_random）、空名称与其他未知名称一律报错。
 func NewSelector(name string, opts ...SelectorOption) (Selector, error) {
-	switch NormalizeSelectorName(name) {
-	case StrategyRoundRobin, "":
+	switch name {
+	case StrategyRoundRobin:
 		return newRoundRobinSelector(opts...), nil
 	case StrategyRandom:
 		return newRandomSelector(opts...), nil

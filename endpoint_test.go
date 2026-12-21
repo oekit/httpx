@@ -35,7 +35,7 @@ func TestJoinEndpoint(t *testing.T) {
 }
 
 // TestResolveEndpoint_PathWithoutLeadingSlash 回归（#112）：baseURL 与静态
-// 端点两条分支都必须归一 path，端点选点降级分支同修。
+// 端点两条分支都必须归一 path。
 func TestResolveEndpoint_PathWithoutLeadingSlash(t *testing.T) {
 	t.Run("baseURL", func(t *testing.T) {
 		c := MustNewClient("v112", WithBaseURL("http://h:8080/"))
@@ -109,30 +109,29 @@ func TestDoRaw_PathWithoutLeadingSlash_Live(t *testing.T) {
 	}
 }
 
-// TestResolveEndpoint_Fallback_PathWithoutLeadingSlash：选点失败回退 baseURL
-// 的降级分支同样归一（#112 全分支覆盖）。
-func TestResolveEndpoint_Fallback_PathWithoutLeadingSlash(t *testing.T) {
-	// 无可用节点（空端点列表）⇒ Pick 失败 ⇒ 回退 baseURL
+// TestResolveEndpoint_NoFallbackWithBaseURL 钉住动态选点失败不再静默回落
+// baseURL：即使配了 baseURL，Pick 失败也必须返回包装后的
+// loadbalance.ErrNoAvailable（done=nil，空 URL），不得把请求发到 baseURL。
+func TestResolveEndpoint_NoFallbackWithBaseURL(t *testing.T) {
 	c := MustNewClient("v112-fb", WithBaseURL("http://h:8080"), WithEndpoints("http://stale:1"))
-	c.endpointManager.SetNodes(nil)
+	c.endpointManager.SetNodes(nil) // 无可用节点 ⇒ Pick 返回 ErrNoAvailable
 	defer c.Close(context.Background())
 	got, done, err := c.resolveEndpoint(context.Background(), "api/x")
-	if err != nil {
-		t.Fatalf("fallback resolveEndpoint must not error: %v", err)
+	if err == nil {
+		t.Fatalf("resolveEndpoint must not fall back to baseURL, got %q", got)
 	}
-	if got != "http://h:8080/api/x" {
-		t.Fatalf("fallback resolveEndpoint = %q, want http://h:8080/api/x", got)
+	if !errors.Is(err, loadbalance.ErrNoAvailable) {
+		t.Fatalf("errors.Is(err, ErrNoAvailable) must hold, got %v", err)
 	}
-	if done != nil {
-		t.Fatalf("fallback done should be nil")
+	if got != "" || done != nil {
+		t.Fatalf("failed resolve = %q / %v, want empty URL and nil done", got, done)
 	}
 }
 
-// TestResolveEndpoint_NoAvailableWithoutBaseURL 回归（#276）：Pick 失败且
-// 无 baseURL 时不得返回相对 path（scheme 空 → 传输层 unsupported protocol ""），
-// 必须返回包装后的 loadbalance.ErrNoAvailable 且 errors.Is 可判定——否则
-// 冷启动无实例/注册中心空/过滤后无候选被掩盖成协议错误，调用方无法做
-// 无实例降级或告警。有 baseURL 时仍保持历史回退行为（见上一用例）。
+// TestResolveEndpoint_NoAvailableWithoutBaseURL 回归（#276）：Pick 失败时
+// 不得返回相对 path（scheme 空 → 传输层 unsupported protocol ""），必须返回
+// 包装后的 loadbalance.ErrNoAvailable 且 errors.Is 可判定——否则冷启动无实例/
+// 注册中心空/过滤后无候选被掩盖成协议错误，调用方无法做无实例降级或告警。
 func TestResolveEndpoint_NoAvailableWithoutBaseURL(t *testing.T) {
 	c := MustNewClient("v276-nonodes", WithEndpoints("http://10.0.0.1:8080"))
 	c.endpointManager.SetNodes(nil) // 无可用节点 ⇒ Pick 返回 ErrNoAvailable

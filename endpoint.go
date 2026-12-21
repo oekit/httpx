@@ -33,13 +33,12 @@ func joinEndpoint(base, path string) string {
 // resolveEndpoint 解析请求目标地址，返回完整地址前缀、负载均衡结果回写句柄
 // 与解析错误。done 需在请求最终结果确定后以最终错误调用（nil 表示无需回写）。
 //
-// 选点失败（典型 loadbalance.ErrNoAvailable：无可用节点、注册中心为空、
-// 过滤后无候选）的边界（#276）：
-//   - 配了 baseURL：回退 baseURL 直连，保持历史降级行为（done 为 nil）；
-//   - 没配 baseURL：返回包装后的选点错误（errors.Is 可判定
-//     loadbalance.ErrNoAvailable）。此前返回相对 path，scheme 为空在传输层
-//     报 unsupported protocol ""——把「无实例」掩盖成协议错误，调用方无法
-//     做无实例降级/告警，errors.Is(ErrNoAvailable) 永不成立。
+// 动态选点失败（典型 loadbalance.ErrNoAvailable：无可用节点、注册中心为空、
+// 过滤后无候选）一律返回包装后的选点错误（errors.Is 可判定
+// loadbalance.ErrNoAvailable，done=nil）——**不再静默回落 baseURL**：
+// 回退会把「服务发现失败/无实例」伪装成「拨 baseURL 里一个死地址」，
+// 掩盖故障并让调用方无法做无实例降级/告警。静态配置（无 endpointManager）
+// 仍按 baseURL 拼接。
 //
 // 「无可用实例」终态（服务缩容到 0 / 退役，#357）单独成路：**不回落 baseURL**，
 // 直接返回可分流的无实例语义错误（errors.Is 判定 ErrNoInstances，且同时
@@ -62,16 +61,12 @@ func (c *Client) resolveEndpoint(ctx context.Context, path string) (string, load
 		if pkgerrors.Is(err, ErrNoInstances) {
 			return "", nil, pkgerrors.Wrapf(err, "httpx: %s: no available instances for %q", c.service, path)
 		}
-		if c.baseURL != "" {
-			// 选点失败（无可用节点）：回退 baseURL 直连，保持历史降级行为
-			return joinEndpoint(c.baseURL, path), nil, nil
-		}
 		if err == nil {
 			// 形如「空地址 + nil error」的异常选点同样归为无可用节点，
 			// 不让空地址流到传输层变成误导性的协议错误
 			err = loadbalance.ErrNoAvailable
 		}
-		return "", nil, pkgerrors.Wrapf(err, "httpx: %s: resolve endpoint %q (no baseURL to fall back to)", c.service, path)
+		return "", nil, pkgerrors.Wrapf(err, "httpx: %s: resolve endpoint %q", c.service, path)
 	}
 	return joinEndpoint(endpoint, path), done, nil
 }

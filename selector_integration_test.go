@@ -3,6 +3,7 @@ package httpx
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -121,29 +122,32 @@ func TestDoCodecRoundTrip(t *testing.T) {
 	}
 }
 
-// TestSelectorFallbackToBaseURL 钉住选点失败回退 baseURL 直连。
-func TestSelectorFallbackToBaseURL(t *testing.T) {
+// TestSelectorNoFallbackToBaseURL 钉住选点失败不再静默回退 baseURL 直连：
+// 注册中心故障且尚无节点时，请求必须失败并返回可判定的 ErrNoAvailable，
+// baseURL 服务端不得收到任何请求。
+func TestSelectorNoFallbackToBaseURL(t *testing.T) {
+	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
 
 	// 注册中心瞬时故障（GetInstances 返回 error）→ 刷新失败保留缓存 → 无节点 →
-	// Pick 报「无候选」→ 回退 baseURL 直连（选点失败的通用降级口径）。
-	//
-	// 注：终态「服务缩容到 0」（空列表 + nil error）**不回退** baseURL——
-	// 见 #357 与 TestClient_ScaledToZero_DoesNotFallbackToBaseURL。
+	// Pick 报「无候选」→ 返回选点错误（不再回退 baseURL）。
 	stub := &stubNNSClient{err: context.DeadlineExceeded}
-	sel, _ := loadbalance.NewSelector("roundrobin")
+	sel, _ := loadbalance.NewSelector(loadbalance.StrategyRoundRobin)
 	c := MustNewClient("fb-svc", WithBaseURL(srv.URL), WithNNS("fb-svc", stub), WithSelector(sel))
 	defer c.Close(context.Background())
 
-	status, _, err := c.DoDetail(context.Background(), http.MethodGet, "/", nil)
-	// 选点失败（注册中心故障、尚无任何节点）→ 回退 baseURL 直连 → 请求成功
-	if err != nil {
-		t.Fatalf("fallback to baseURL failed: %v", err)
+	_, _, err := c.DoDetail(context.Background(), http.MethodGet, "/", nil)
+	if err == nil {
+		t.Fatal("selection failure must not silently fall back to baseURL")
 	}
-	if status != http.StatusOK {
-		t.Fatalf("status = %d", status)
+	if !errors.Is(err, loadbalance.ErrNoAvailable) {
+		t.Fatalf("errors.Is(err, ErrNoAvailable) must hold, got %v", err)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("baseURL server received %d requests, want 0", got)
 	}
 }

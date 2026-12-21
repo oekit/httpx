@@ -462,7 +462,7 @@ func (e *httpStatusError) Error() string {
 //	显式声明。
 //
 // ⚠️ Retry-After 优先(#234):重试等待先读本次响应的 Retry-After(delay-seconds
-// 与 HTTP-date 双形态,解析复用 concurrency/retry/httpx.ParseRetryAfter 单源),
+// 与 HTTP-date 双形态,解析复用 pkg/httpjson.ParseRetryAfter 单源),
 // 有建议即**覆盖**上面的计算退避(含抖动)、maxDelay>0 时仍封顶;没有建议才回落
 // 指数退避。429/503 配 Retry-After 是限流的标准形态——修复前服务端的
 // `Retry-After: 60` 被完全无视,`WithRetryConfig(3, 100ms, 1s, …)` 会在
@@ -695,11 +695,17 @@ func WithSelector(sel loadbalance.Selector) ClientOption {
 }
 
 // WithPriorityQueue 启用请求优先级队列。
-// capacity 是每级准入容量，必须 >= 1——0/负数在构造期 panic 并指明原因
-// （0 会造成所有请求阻塞到 ctx 取消的死锁，见 NewPriorityQueue，#88）；
-// 配置值缺省时请显式传 1。
+// capacity 是每级准入容量，必须 >= 1（0 会造成所有请求阻塞到 ctx 取消的
+// 死锁，见 NewPriorityQueue，#88）；配置值缺省时请显式传 1。非法容量在
+// 构造期经 constructErr 使 NewClient 返回 error（不再在 option 应用期 panic）。
 func WithPriorityQueue(capacity int) ClientOption {
 	return func(c *Client) {
+		if capacity < 1 {
+			c.setConstructErr(pkgerrors.Newf(
+				"httpx: WithPriorityQueue: capacity must be >= 1, got %d（配置缺省/为零时请显式传 1）",
+				capacity))
+			return
+		}
 		c.priorityQueue = NewPriorityQueue(capacity)
 	}
 }

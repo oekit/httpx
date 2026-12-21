@@ -304,15 +304,29 @@ func TestNewPriorityQueue_InvalidCapacityPanics(t *testing.T) {
 	}
 }
 
-// TestWithPriorityQueue_InvalidCapacityPanics 经 option 路径同样构造期暴露
-// （配置缺省值传 0 的场景）。
-func TestWithPriorityQueue_InvalidCapacityPanics(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("WithPriorityQueue(0): 期望 panic, got none")
+// TestWithPriorityQueue_InvalidCapacityReturnsError 钉住 option 路径的构造期
+// 校验走 NewClient error（constructErr）而非 panic：0/负数容量使 NewClient
+// 返回可判定的错误并指明原因。
+func TestWithPriorityQueue_InvalidCapacityReturnsError(t *testing.T) {
+	for _, capacity := range []int{0, -1} {
+		c, err := NewClient("svc", WithPriorityQueue(capacity))
+		if err == nil {
+			if c != nil {
+				_ = c.Close(context.Background())
+			}
+			t.Errorf("WithPriorityQueue(%d): 期望 NewClient 报错, got nil", capacity)
+			continue
 		}
-	}()
-	_ = MustNewClient("svc", WithPriorityQueue(0))
+		if c != nil {
+			t.Errorf("WithPriorityQueue(%d): 出错时应返回 nil client", capacity)
+		}
+		if !strings.Contains(err.Error(), "capacity must be >= 1") {
+			t.Errorf("WithPriorityQueue(%d): 错误应指明原因, got %v", capacity, err)
+		}
+		if !strings.Contains(err.Error(), "WithPriorityQueue") {
+			t.Errorf("WithPriorityQueue(%d): 错误应点名选项, got %v", capacity, err)
+		}
+	}
 }
 
 // TestNewPriorityQueue_MinCapacityWorks 边界：capacity=1 可用（修复目标，

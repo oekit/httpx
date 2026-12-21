@@ -73,6 +73,8 @@ func SafeDialFuncWith(opts []pkgurlguard.GuardOption, next network.DialFunc) net
 // 拨号器（#151——WithTimeout 的拨号预算在本形态下真实生效）。URL 层字面量
 // 校验请另调 pkg/urlguard 的 IsBlockedURL / Guard.CheckURL。无参调用即缺省
 // 全阻断；豁免传 pkg/urlguard 的 GuardOption（可变参，向后兼容无参形态）。
+// 非法 GuardOption（如非法 CIDR）在构造期经 constructErr 使 NewClient 返回
+// error，不再推迟到首次拨号才失败。
 //
 // https 目标受支持（#74）：拨通后按 tlsConfig 补握手——防护在 TLS 之前生效
 // （先校验再建连），握手只占拨号预算的剩余部分（拨号上限不倒挂，#92）。
@@ -85,15 +87,23 @@ func WithSafeDial(opts ...pkgurlguard.GuardOption) ClientOption {
 		if !c.claimDialMode(dialModeSafe) {
 			return
 		}
-		c.dialer = newSafeDialer(opts)
+		g, err := pkgurlguard.New(opts...)
+		if err != nil {
+			c.setConstructErr(errors.Wrapf(err, "httpx: WithSafeDial: 非法 GuardOption"))
+			return
+		}
+		c.dialer = newSafeDialerWithGuard(g, standard.NewDialer())
 	}
 }
 
-// newSafeDialer 装配 WithSafeDial 的拨号器。构造态 option 非法时拨号一律
-// fail-fast（ClientOption 形态无法在装配期返回 error，与 SafeDialFuncWith
-// 同口径）。
-func newSafeDialer(opts []pkgurlguard.GuardOption) *tlsAwareDialer {
-	return newSafeDialerWithBase(opts, standard.NewDialer())
+// newSafeDialerWithGuard 用已校验的 Guard 装配 WithSafeDial 的拨号器。
+func newSafeDialerWithGuard(g *pkgurlguard.Guard, base network.Dialer) *tlsAwareDialer {
+	d := &tlsAwareDialer{
+		Dialer:    hzdialer.DefaultDialer(),
+		tlsDialer: standard.NewDialer(),
+	}
+	d.guarded = newGuardedDial(g, nil, nil, base)
+	return d
 }
 
 // newSafeDialerWithBase 供测试注入底层拨号器（mock 断言预算透传，#151）。

@@ -7,7 +7,7 @@
 //   - 调用结束经 DoneFunc 回写结果（DoneInfo），配合 WithDoneHook 采集，
 //     为 P2C/EWMA 等自适应算法预留数据入口。
 //
-// 支持的策略（NewSelector 按名创建，别名自动归一）：
+// 支持的策略（NewSelector 只接受下列规范策略名；历史别名与未知名称报错）：
 //   - roundrobin（轮询）
 //   - random（随机）
 //   - weighted（加权随机）

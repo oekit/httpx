@@ -41,7 +41,7 @@ func TestSelectorRoundRobinDistribution(t *testing.T) {
 
 func TestSelectorRoundRobinCursorResetsOnSize(t *testing.T) {
 	// 游标取模对候选数变化鲁棒（不 panic、仍在候选集合内）
-	sel, _ := NewSelector("")
+	sel, _ := NewSelector(StrategyRoundRobin)
 	nodes := nodesOf("a", "b")
 	for i := 0; i < 5; i++ {
 		n, _, err := sel.Select(context.Background(), nodes)
@@ -149,25 +149,21 @@ func TestDoneHook(t *testing.T) {
 	}
 }
 
-func TestNormalizeSelectorName(t *testing.T) {
-	cases := map[string]string{
-		"round_robin":          "roundrobin",
-		"weighted_round_robin": "weighted",
-		"weighted_random":      "weighted",
-		"random":               "random",
-		"roundrobin":           "roundrobin",
-		"":                     "",
-	}
-	for in, want := range cases {
-		if got := NormalizeSelectorName(in); got != want {
-			t.Fatalf("NormalizeSelectorName(%q) = %q, want %q", in, got, want)
+func TestNewSelectorCanonicalNamesOnly(t *testing.T) {
+	// 规范名可用
+	for _, name := range []string{StrategyRoundRobin, StrategyRandom, StrategyWeighted, StrategyP2C} {
+		if _, err := NewSelector(name); err != nil {
+			t.Errorf("NewSelector(%q) = %v, want nil", name, err)
 		}
 	}
-}
-
-func TestNewSelectorUnknownStrategy(t *testing.T) {
-	if _, err := NewSelector("p2cx"); err == nil {
-		t.Fatal("unknown strategy should error")
+	// 历史别名、空名称与其他未知名称一律报错（不再自动归一/回退）
+	for _, name := range []string{
+		"round_robin", "weighted_round_robin", "weighted_random",
+		"", "p2cx", "ROUNDROBIN",
+	} {
+		if _, err := NewSelector(name); err == nil {
+			t.Errorf("NewSelector(%q) = nil, want error", name)
+		}
 	}
 }
 

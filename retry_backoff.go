@@ -8,8 +8,8 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/client"
 	"github.com/cloudwego/hertz/pkg/protocol"
 	"github.com/oekit/concurrency/retry"
-	retryhttpx "github.com/oekit/concurrency/retry/httpx"
 	"github.com/oekit/pkg/contextx"
+	"github.com/oekit/pkg/httpjson"
 	"github.com/oekit/pkg/timex"
 )
 
@@ -68,14 +68,14 @@ func (p *retryPolicy) delay(attempts uint, hint time.Duration, hasHint bool) tim
 }
 
 // retryAfterHint 读取响应的 Retry-After 建议（#234）：delay-seconds 与
-// HTTP-date 双形态，解析复用矩阵单源 concurrency/retry/httpx.ParseRetryAfter
+// HTTP-date 双形态，解析复用矩阵单源 pkg/httpjson.ParseRetryAfter
 // （本仓不再写一份头解析）。未携带/空串/坏值返回 (0, false) 走计算退避；
 // Retry-After: 0 是合法建议（立即重试），返回 (0, true) 与「未携带」可区分。
 func retryAfterHint(resp *protocol.Response) (time.Duration, bool) {
 	if resp == nil {
 		return 0, false
 	}
-	return retryhttpx.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+	return httpjson.ParseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
 }
 
 // backoff 指数档位 initDelay<<attempts，溢出饱和（见 delay 注释）。

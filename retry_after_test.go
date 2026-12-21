@@ -152,7 +152,7 @@ func TestRetry_RetryAfterOverridesBackoff(t *testing.T) {
 
 // TestRetryAfterHint_Parsing 钉住 Retry-After 解析面（#234）：delay-seconds 与
 // HTTP-date 双形态、0 与「未携带」可区分、坏值回落计算退避——解析复用矩阵单源
-// concurrency/retry/httpx.ParseRetryAfter，本测试钉的是 httpx 侧的接线口径。
+// pkg/httpjson.ParseRetryAfter，本测试钉的是 httpx 侧的接线口径。
 func TestRetryAfterHint_Parsing(t *testing.T) {
 	mk := func(v string) *protocol.Response {
 		resp := protocol.AcquireResponse()

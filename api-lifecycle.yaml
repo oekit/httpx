@@ -37,16 +37,16 @@ packages:
   #    的 Stable 尺 ──
   - pkg: .
     level: Experimental
-    since: v0.16.1
-    reason: HTTP 客户端纪律单源根包（Client/DoCodec、选项族 WithCircuitBreaker/WithSafeDial/WithRetryConfig、resolver Endpoints/NNS 寻址、SSRF 防护、net/http 桥接 NewRoundTripper/StdClient、ServiceError 错误面，包名 httpx）。按本清单口径实测消费方 1 个仓：生产 2 个 import 文件（nns-endpoint：http.go、errors.go）+ 测试 1 个文件（factory_test.go；伞仓 oekit 仅 BOM require v0.16.2 无 import 伴随，matrix.go 元数据字符串不计；跨 org 候选仓按治理台账口径零命中）。破坏史密集但已收口：v0.8.12 BREAKING NewClient 改 (T, error) + MustNewClient（#83）、v0.11.0 BREAKING 删无实现占位 WithDebug()（#161）、v0.12.0 BREAKING 熔断指标迁 ObserveBreakerStateTyped（metrics v0.4.0 地板）、v0.15.0 refactor(resolver)! 删 SetEndpoints 并入 SetNodes（#302）、v0.16.0 BREAKING 双发（Client.Close/roundTripper.Close 统一 Close(ctx) error 对齐 org 硬规则 + 熔断双引擎合一 WithCircuitBreaker 改收 breaker.Breaker，#312）为最后已公告 breaking（nns-endpoint 撞点已随发版波同 train 迁移）；v0.16.1/v0.16.2 仅地板/文档收口。故稳定承诺自 v0.16.1（最后 breaking v0.16.0 的下一发布版）起算；消费面单仓窄 + 判据面刚定型，首个窗口后再评估转 Stable。
+    since: v0.18.0
+    reason: HTTP 客户端纪律单源根包（Client/DoCodec、选项族 WithCircuitBreaker/WithSafeDial/WithRetryConfig、resolver Endpoints/NNS 寻址、SSRF 防护、net/http 桥接 NewRoundTripper/StdClient、ServiceError 错误面，包名 httpx）。按本清单口径实测消费方 1 个仓：生产 2 个 import 文件（nns-endpoint：http.go、errors.go）+ 测试 1 个文件（factory_test.go；伞仓 oekit 仅 BOM require v0.16.2 无 import 伴随，matrix.go 元数据字符串不计；跨 org 候选仓按治理台账口径零命中）。破坏史密集但已收口：v0.8.12 BREAKING NewClient 改 (T, error) + MustNewClient（#83）、v0.11.0 BREAKING 删无实现占位 WithDebug()（#161）、v0.12.0 BREAKING 熔断指标迁 ObserveBreakerStateTyped（metrics v0.4.0 地板）、v0.15.0 refactor(resolver)! 删 SetEndpoints 并入 SetNodes（#302）、v0.16.0 BREAKING 双发（Client.Close/roundTripper.Close 统一 Close(ctx) error 对齐 org 硬规则 + 熔断双引擎合一 WithCircuitBreaker 改收 breaker.Breaker，#312）；v0.18.0 再公告 breaking：resolveEndpoint 动态选点失败不再静默回落 baseURL（返回可判定 ErrNoAvailable/ErrNoInstances）、WithPriorityQueue 非法容量与 WithSafeDial 非法 GuardOption 改走 constructErr 由 NewClient 返回 error（option 应用期不再 panic/延迟到首拨）、Retry-After 解析迁 pkg/httpjson.ParseRetryAfter。消费面单仓窄 + 判据面随本波更新，since 记本波目标发布版本 v0.18.0；首个窗口后再评估转 Stable。
   - pkg: codec
     level: Experimental
     since: v0.4.0
     reason: 注册制请求/响应编解码器（Codec 接口 + RegisterCodec/GetCodec，json 内置、form v0.5.0 增补；Client.DoCodec 按 codecName 序列化、按响应 Content-Type 反查）。按本清单口径实测消费方 0 个仓 0 个 import 文件——零生产下游按口径书默认 Experimental，升级风险自负。破坏史：v0.4.0 随负载均衡重构同版首发，此后无已公告 breaking（v0.8.x 的 form 整数位宽越界报错/逗号分隔切片/omitempty 空名 tag 回退均为向类型注释已声明语义收敛的修复）⇒ since 取首次落地发布版 v0.4.0。首个真实消费方接手后再评估转 Stable。
   - pkg: loadbalance
     level: Experimental
-    since: v0.4.1
-    reason: 负载均衡策略单源（Selector 形态参照 go-kratos selector：Node 携带完整实例信息、round_robin/random/weighted + p2c EWMA 自适应、WithFilter 元数据过滤、DoneFunc 结果回写；本包不 import 任何实例类型或框架，registry.Instance 由调用方经 NodesFrom 泛型适配器构造）。按本清单口径实测消费方 1 个仓：生产 3 个 import 文件（nns-endpoint：balancer_cache.go、grpc.go、http.go）+ 测试 4 个文件（grpc_test.go、grpc_roundtrip_test.go、factory_close_test.go、factory_test.go）。破坏史：v0.4.0 BREAKING 包重写为 Selector 形态（删 Balancer/Instance/ToInstances/New/NewRoundRobin/NewRandom/NewWeighted，无兼容路径）为最后已公告 breaking；v0.5.0 p2c 属显式 additive，v0.8.9 采样起点随 done 闭包走（#108）为收敛修复。故稳定承诺自 v0.4.1（最后 breaking v0.4.0 的下一发布版）起算；消费面单仓 + 跨 org 为零，未达「消费面广」尺，维持 Experimental。
+    since: v0.18.0
+    reason: 负载均衡策略单源（Selector 形态参照 go-kratos selector：Node 携带完整实例信息、规范策略名 roundrobin/random/weighted + p2c EWMA 自适应、WithFilter 元数据过滤、DoneFunc 结果回写；本包不 import 任何实例类型或框架，registry.Instance 由调用方经 NodesFrom 泛型适配器构造）。按本清单口径实测消费方 1 个仓：生产 3 个 import 文件（nns-endpoint：balancer_cache.go、grpc.go、http.go）+ 测试 4 个文件（grpc_test.go、grpc_roundtrip_test.go、factory_close_test.go、factory_test.go）。破坏史：v0.4.0 BREAKING 包重写为 Selector 形态（删 Balancer/Instance/ToInstances/New/NewRoundRobin/NewRandom/NewWeighted，无兼容路径）；v0.18.0 再公告 breaking：删 NormalizeSelectorName 别名归一表，NewSelector 只接受规范名（别名/空名/未知报错），删 DoneInfo.BytesSent/BytesReceived 未使用字段。消费面单仓 + 跨 org 为零，未达「消费面广」尺，since 记本波目标发布版本 v0.18.0，维持 Experimental。
 
 # 本波无 Deprecated 包，也无已标 // Deprecated: 的导出符号——symbols 段留空。
 # symbol 级退役登记口径（与 packages 段分工）：源码有 // Deprecated: 标记就必须
