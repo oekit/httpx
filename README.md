@@ -29,6 +29,11 @@ go get github.com/oekit/httpx@v0.17.0
 - `DoOnce`：client 可注入的低阶一次性请求原语（共享 `*http.Client` +
   轻量骨架的收敛点，无重试/熔断——弹性语义单点在引擎层）
 - 实例权重贯通：注册中心的权重配置真实生效于负载均衡
+- 构造期 fail-fast：`WithPriorityQueue` 非法容量、`WithSafeDial` 非法
+  GuardOption 均经 `NewClient` 返回 error（不再 option 应用期 panic 或推迟到首拨）
+- 动态选点失败返回可判定错误（`loadbalance.ErrNoAvailable` / `ErrNoInstances`），
+  不再静默回落 baseURL；`loadbalance.NewSelector` 只接受规范策略名
+  （`roundrobin`/`random`/`weighted`/`p2c`），历史别名与空名报错
 
 ## 快速使用
 

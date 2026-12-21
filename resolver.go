@@ -136,7 +136,7 @@ func NewEndpointManager(resolver ServiceResolver, selector loadbalance.Selector,
 	}
 	if selector == nil {
 		var err error
-		selector, err = loadbalance.NewSelector("")
+		selector, err = loadbalance.NewSelector(loadbalance.StrategyRoundRobin)
 		if err != nil {
 			panic("httpx: default selector creation failed: " + err.Error())
 		}

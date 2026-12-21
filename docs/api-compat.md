@@ -51,9 +51,9 @@ breaking = 改已有导出符号的签名 / 改可观测语义 / 改默认值 / 
 
 | 包 | 级别 | since | 说明 |
 |---|---|---|---|
-| `.`（包名 `httpx`） | Experimental | v0.16.1 | HTTP 客户端纪律单源根包：nns-endpoint 单仓窄消费面 + v0.16.0 双 BREAKING 刚收口，不承诺兼容 |
+| `.`（包名 `httpx`） | Experimental | v0.18.0 | HTTP 客户端纪律单源根包：nns-endpoint 单仓窄消费面；v0.18.0 起选点失败不再回落 baseURL、WithPriorityQueue/WithSafeDial 非法配置走 constructErr、Retry-After 解析迁 pkg/httpjson |
 | `codec` | Experimental | v0.4.0 | 注册制编解码器（json 内置 + form）：生产消费方为零，不承诺兼容 |
-| `loadbalance` | Experimental | v0.4.1 | 负载均衡 Selector 单源（round_robin/random/weighted/p2c）：nns-endpoint 单仓消费，未达「消费面广」尺 |
+| `loadbalance` | Experimental | v0.18.0 | 负载均衡 Selector 单源（规范名 roundrobin/random/weighted/p2c；v0.18.0 起删别名归一与 DoneInfo 死字段）：nns-endpoint 单仓消费，未达「消费面广」尺 |
 
 本波无 Deprecated 包，也无已标 `// Deprecated:` 的导出符号，`symbols` 段留空。
 后续符号退役按四件套登记（`since` / `remove` / `reason` / `replacement`），
@@ -78,19 +78,22 @@ cross_org_consumers.json 登记的候选仓零命中）。`since` 逐包按口�
   v0.12.0 熔断指标迁 `ObserveBreakerStateTyped`、v0.15.0 删 `SetEndpoints`
   并入 `SetNodes`（#302）、v0.16.0 双 BREAKING（`Close(ctx) error` 统一 +
   熔断双引擎合一 `WithCircuitBreaker(brk breaker.Breaker)`，#312；已知跨仓
-  撞点 nns-endpoint 已随发版波同 train 迁移）为最后已公告 breaking；
-  v0.16.1/v0.16.2 仅地板/文档收口 ⇒ 消费面单仓窄 + 判据面刚定型 ⇒
-  **Experimental**，承诺自 **v0.16.1**（最后 breaking v0.16.0 的下一发布版）
-  起算。
+  撞点 nns-endpoint 已随发版波同 train 迁移）；v0.18.0 再公告 breaking
+  （动态选点失败不再静默回落 baseURL、WithPriorityQueue/WithSafeDial 非法
+  配置改走 constructErr 返回 error、Retry-After 解析迁
+  `pkg/httpjson.ParseRetryAfter`）⇒ 消费面单仓窄 + 判据面随本波更新 ⇒
+  **Experimental**，承诺自 **v0.18.0**（本波目标发布版本）起算。
 - **codec**：0 仓 / 0 文件 ⇒ **Experimental**；v0.4.0 随负载均衡重构同版
   首发，此后无已公告 breaking ⇒ `since` 取首次落地发布版 **v0.4.0**。
 - **loadbalance**：1 个消费仓——生产 3 个 import 文件（nns-endpoint：
   balancer_cache.go、grpc.go、http.go）+ 测试 4 个（grpc_test.go、
   grpc_roundtrip_test.go、factory_close_test.go、factory_test.go）。
-  v0.4.0 BREAKING 包重写为 Selector 形态（删 Balancer 家族，无兼容路径）为
-  最后已公告 breaking；v0.5.0 p2c 显式 additive ⇒ 判据面 v0.4.0 定型至今，
-  但消费面单仓 + 跨 org 为零，未达「消费面广」尺 ⇒ **Experimental**，承诺
-  自 **v0.4.1**（最后 breaking 的下一发布版）起算。
+  v0.4.0 BREAKING 包重写为 Selector 形态（删 Balancer 家族，无兼容路径）；
+  v0.18.0 再公告 breaking：删 `NormalizeSelectorName` 别名归一表与自动归一
+  （`NewSelector` 只接受规范名，别名/空名/未知名称报错）、删
+  `DoneInfo.BytesSent`/`BytesReceived` 未使用字段 ⇒ 消费面单仓 + 跨 org
+  为零，未达「消费面广」尺 ⇒ **Experimental**，承诺自 **v0.18.0**（本波
+  目标发布版本）起算。
 
 > 口径边界：本表只统计 oekit 工作区内可复算的 Go import。矩阵外的下游若出现，
 > 应先把该仓纳入同一口径统计，再按「有真实下游 + 接口面定型」评估晋升，而不是

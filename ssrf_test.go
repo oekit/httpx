@@ -198,6 +198,24 @@ func TestWithSafeDial_OptionPresent(t *testing.T) {
 	}
 }
 
+// TestWithSafeDial_InvalidGuardOptionReturnsError 钉住非法 GuardOption 的
+// 构造期校验走 constructErr：NewClient 返回 error，不推迟到首次拨号才失败。
+func TestWithSafeDial_InvalidGuardOptionReturnsError(t *testing.T) {
+	c, err := NewClient("svc", WithSafeDial(pkgurlguard.WithAllowCIDRs("not-a-cidr")))
+	if err == nil {
+		if c != nil {
+			_ = c.Close(context.Background())
+		}
+		t.Fatal("WithSafeDial with invalid GuardOption must fail NewClient")
+	}
+	if c != nil {
+		t.Fatal("failed NewClient must return nil client")
+	}
+	if !strings.Contains(err.Error(), "WithSafeDial") {
+		t.Fatalf("error should mention WithSafeDial, got %v", err)
+	}
+}
+
 // TestWithSafeDial_TimeoutPassthrough 钉住 #151：WithSafeDial 装配面下 hertz
 // 传入的拨号预算必须真实到底层建连——修复前 tlsAwareDialer 丢掉 timeout 参数、
 // 自带拨号器硬编 30s，WithTimeout（同时设 client.WithDialTimeout）在 WithSafeDial
