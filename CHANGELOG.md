@@ -1,3 +1,9 @@
+## [v0.19.0] — 2026-12-23
+
+- fix: WithHeader/WithHeaders 使用 CanonicalMIMEHeaderKey 归一化，后写覆盖，同 map 冲突构造期报错
+fix: context.Canceled 不计熔断失败/节点惩罚（DoneInfo CallerFault）
+fix: 动态 EndpointManager 增加首刷完成信号，空节点 Pick 按 ctx 等待
+
 ## [v0.18.0] — 2026-12-22
 
 - BREAKING(loadbalance): 删除 NormalizeSelectorName 历史别名归一（round_robin/weighted_round_robin/weighted_random），策略名只认规范名；删除 DoneInfo 死字段 BytesSent/BytesReceived
