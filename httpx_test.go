@@ -377,7 +377,7 @@ func TestHTTPMethodsExist(t *testing.T) {
 
 // TestWithCircuitBreaker_UserStateChangeHandlerFires 钉住实例注入形态下的
 // 用户回调接线：熔断器实例归调用方所有，用户在构造期注册的状态迁移回调
-// （WithBreakerStateChangeHandler）经真实迁移（closed→open）验证存活——
+// （WithBreakerStateChangeEvent）经真实迁移（closed→open）验证存活——
 // 旧 gobreaker.Settings.OnStateChange 的迁移形态。
 func TestWithCircuitBreaker_UserStateChangeHandlerFires(t *testing.T) {
 	var stateChanged atomic.Bool
@@ -388,7 +388,7 @@ func TestWithCircuitBreaker_UserStateChangeHandlerFires(t *testing.T) {
 
 	brk := breaker.NewBreaker("cb-user-handler",
 		breaker.WithConsecutiveFailures(1),
-		breaker.WithBreakerStateChangeHandler(func(name string, from, to breaker.State) {
+		breaker.WithBreakerStateChangeEvent(func(ev breaker.StateChangeEvent) {
 			stateChanged.Store(true)
 		}))
 	c := MustNewClient("test", WithBaseURL(srv.URL), WithCircuitBreaker(brk))

@@ -4,12 +4,12 @@ go 1.26.0
 
 require (
 	github.com/cloudwego/hertz v0.10.6
-	github.com/oekit/concurrency v0.52.0
-	github.com/oekit/logx v0.16.0
-	github.com/oekit/metrics v0.5.0
-	github.com/oekit/pkg v0.85.0
-	github.com/oekit/registry v0.11.5
-	github.com/oekit/tracing v0.8.0
+	github.com/oekit/concurrency v0.53.0
+	github.com/oekit/logx v0.17.0
+	github.com/oekit/metrics v0.6.0
+	github.com/oekit/pkg v0.86.0
+	github.com/oekit/registry v0.12.0
+	github.com/oekit/tracing v0.9.0
 	github.com/prometheus/client_golang v1.25.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
@@ -32,7 +32,7 @@ require (
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
 	github.com/kylelemons/godebug v1.1.0 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
-	github.com/oekit/core v0.23.1 // indirect
+	github.com/oekit/core v0.24.0 // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect
 	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/common v0.74.0 // indirect
