@@ -114,6 +114,12 @@ type EndpointManager struct {
 	stopRefresh   chan struct{}
 	stopOnce      sync.Once
 	cancel        context.CancelFunc
+	// firstRefreshDone 在首轮异步刷新出结果（成功/空/失败）或 Stop/SetNodes
+	// 提前终结时关闭：动态 manager 构造后立即请求时，Pick 在节点仍为空且
+	// 首刷未完成时按 ctx 等待，避免首刷 goroutine 尚未调度导致的偶发
+	// ErrNoAvailable（#171 后续）。nil 表示无动态刷新（静态/手动 manager）。
+	firstRefreshDone chan struct{}
+	firstRefreshOnce sync.Once
 }
 
 // NewEndpointManager 创建 endpoint 管理器。
@@ -154,6 +160,7 @@ func NewEndpointManager(resolver ServiceResolver, selector loadbalance.Selector,
 
 	// 启动动态刷新
 	if resolver != nil && refreshInterval > 0 {
+		m.firstRefreshDone = make(chan struct{})
 		ctx, cancel := context.WithCancel(context.Background())
 		m.cancel = cancel
 		m.refreshTicker = time.NewTicker(refreshInterval)
@@ -165,20 +172,57 @@ func NewEndpointManager(resolver ServiceResolver, selector loadbalance.Selector,
 	return m
 }
 
+// markFirstRefreshDone 关闭首刷完成信号（幂等）：首轮 refreshNodes 已出
+// 结果，或 SetNodes/Stop 当前终结了等待语义。
+func (m *EndpointManager) markFirstRefreshDone() {
+	if m.firstRefreshDone == nil {
+		return
+	}
+	m.firstRefreshOnce.Do(func() { close(m.firstRefreshDone) })
+}
+
+// waitFirstRefresh 在首轮异步刷新未完成时按 ctx 等待；无动态刷新（信号
+// nil）或已完成后立即返回 nil。ctx 超时/取消返回 ctx.Err()（Pick 据此
+// 暴露 DeadlineExceeded/Canceled，而非立刻 ErrNoAvailable）。
+func (m *EndpointManager) waitFirstRefresh(ctx context.Context) error {
+	ch := m.firstRefreshDone
+	if ch == nil {
+		return nil
+	}
+	select {
+	case <-ch:
+		return nil
+	default:
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-ch:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // refreshLoop 刷新循环。
 func (m *EndpointManager) refreshLoop(ctx context.Context) {
 	// 构造后立即被 Stop（如 option 冲突导致 NewClient 报错的路径）时
 	// 不做首次刷新——Stop 已经要求「从现在起不再有副作用」
 	select {
 	case <-m.stopRefresh:
+		m.markFirstRefreshDone()
 		return
 	case <-ctx.Done():
+		m.markFirstRefreshDone()
 		return
 	default:
 	}
 
-	// 立即刷新一次
+	// 立即刷新一次；出结果后广播首刷完成（成功/空/瞬时失败都算已有结论，
+	// 后续按节点快照状态返回 ErrNoAvailable/ErrNoInstances）。
 	m.refreshNodes(ctx)
+	m.markFirstRefreshDone()
 
 	for {
 		select {
@@ -333,6 +377,9 @@ func (m *EndpointManager) SetNodes(nodes []loadbalance.Node) {
 	// （stale 上界从此刻起算，#357）。
 	m.noInstances = false
 	m.refreshedAt = time.Now()
+	// SetNodes 明确给出视图：终结首刷等待（含 SetNodes(nil) 的既有语义——
+	// 后到请求立即得到 ErrNoAvailable，不再挂等异步首刷）。
+	m.markFirstRefreshDone()
 }
 
 // Pick 选择一个节点地址，返回地址与结果回写句柄（调用结束后以最终
@@ -347,7 +394,19 @@ func (m *EndpointManager) Pick(ctx context.Context, key string) (string, loadbal
 			// 带上 loadbalance.ErrNoAvailable，既有分流逻辑零改动。
 			return "", nil, fmt.Errorf("%w: %w", ErrNoInstances, loadbalance.ErrNoAvailable)
 		}
-		return "", nil, loadbalance.ErrNoAvailable
+		// 动态 manager 首轮刷新是异步启动的：首刷未完成且节点为空时按
+		// 调用方 ctx 等待首刷结果，避免构造后立即请求偶发 ErrNoAvailable。
+		// ctx 超时/取消原样返回 ctx.Err()（而非 ErrNoAvailable）。
+		if err := m.waitFirstRefresh(ctx); err != nil {
+			return "", nil, err
+		}
+		nodes = m.GetNodes()
+		if len(nodes) == 0 {
+			if m.noInstancesState() {
+				return "", nil, fmt.Errorf("%w: %w", ErrNoInstances, loadbalance.ErrNoAvailable)
+			}
+			return "", nil, loadbalance.ErrNoAvailable
+		}
 	}
 	n, done, err := m.selector.Select(ctx, nodes, loadbalance.WithKey(key))
 	if err != nil {
@@ -373,6 +432,9 @@ func (m *EndpointManager) Stop() {
 			m.cancel()
 		}
 		close(m.stopRefresh)
+		// Stop 后不再等待首刷（终态）：唤醒可能挂在首刷信号上的 Pick，
+		// 按当前快照给出结果而非永久阻塞。
+		m.markFirstRefreshDone()
 	})
 }
 

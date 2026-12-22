@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -151,5 +152,79 @@ func TestWithHeaders_UserClosureOverridesStatic(t *testing.T) {
 	}
 	if got["1Panel-Timestamp"] != "1700000000" {
 		t.Errorf("1Panel-Timestamp = %q, want %q (closure-added keys pass through)", got["1Panel-Timestamp"], "1700000000")
+	}
+}
+
+// TestWithHeaders_CaseInsensitiveCanonicalLastWins 钉住头名大小写规范化：
+// 大小写不同的同名头是同一个键，多次调用后写覆盖，结果不依赖 map 遍历
+// 顺序。
+func TestWithHeaders_CaseInsensitiveCanonicalLastWins(t *testing.T) {
+	srv, headers := headerEchoServer(t, "X-API-Key")
+
+	cli := MustNewClient("svc",
+		WithBaseURL(srv.URL),
+		WithHeader("X-API-Key", "first"),
+		WithHeaders(map[string]string{"x-api-key": "second"}),
+		WithHeader("X-Api-Key", "third"),
+	)
+
+	var out map[string]string
+	if err := cli.DoJSON(context.Background(), http.MethodGet, "/x", nil, &out); err != nil {
+		t.Fatalf("DoJSON: %v", err)
+	}
+	if got := headers()["X-API-Key"]; got != "third" {
+		t.Errorf("X-API-Key = %q, want %q (canonical case-insensitive last writer wins)", got, "third")
+	}
+	// 存储表本身也应是规范化键，只有一个条目
+	if got, ok := cli.headers["X-Api-Key"]; !ok || got != "third" {
+		t.Errorf("canonical stored header = %q (ok=%v), want X-Api-Key=third", got, ok)
+	}
+	if len(cli.headers) != 1 {
+		t.Errorf("len(headers) = %d, want 1（大小写重复键应归并为一个）", len(cli.headers))
+	}
+}
+
+// TestWithHeaders_SameMapCanonicalConflictErrors 钉住同一 map 内规范化后的
+// 冲突：不同取值必须构造期报错（不靠 map 随机顺序决定赢家），并点名冲突头。
+func TestWithHeaders_SameMapCanonicalConflictErrors(t *testing.T) {
+	c, err := NewClient("svc",
+		WithBaseURL("http://example.com"),
+		WithHeaders(map[string]string{
+			"X-API-Key": "a",
+			"x-api-key": "b",
+		}),
+	)
+	if err == nil {
+		c.Close(context.Background())
+		t.Fatal("expected construct error for conflicting canonical header keys")
+	}
+	if c != nil {
+		t.Errorf("failed construction should return nil client, got %v", c)
+	}
+	if !strings.Contains(err.Error(), "X-Api-Key") {
+		t.Errorf("error should name canonical header X-Api-Key, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "WithHeaders") {
+		t.Errorf("error should name WithHeaders option, got %v", err)
+	}
+}
+
+// TestWithHeaders_SameMapCanonicalSameValueAllowed 钉住同 map 内大小写重复
+// 但取值相同：不是冲突，正常合并为一个规范化键。
+func TestWithHeaders_SameMapCanonicalSameValueAllowed(t *testing.T) {
+	srv, headers := headerEchoServer(t, "X-API-Key")
+	cli := MustNewClient("svc",
+		WithBaseURL(srv.URL),
+		WithHeaders(map[string]string{
+			"X-API-Key": "same",
+			"x-api-key": "same",
+		}),
+	)
+	var out map[string]string
+	if err := cli.DoJSON(context.Background(), http.MethodGet, "/x", nil, &out); err != nil {
+		t.Fatalf("DoJSON: %v", err)
+	}
+	if got := headers()["X-API-Key"]; got != "same" {
+		t.Errorf("X-API-Key = %q, want same", got)
 	}
 }

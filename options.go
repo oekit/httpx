@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/textproto"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app/client"
@@ -141,7 +143,12 @@ func WithBasicAuth(user, password string) ClientOption {
 //   - 用户可继续叠加自己的 OnBeforeRequest 闭包做动态签名/时间戳等：闭包注册
 //     在静态头之后（内层）执行，同名键以闭包为准——静态值兜底、动态值覆盖；
 //   - 多次调用 WithHeaders/WithHeader 按键合并、后写者赢（构造期语义，请求期
-//     只读 map，并发安全）；
+//     只读 map，并发安全）；键名按 textproto.CanonicalMIMEHeaderKey 规范化，
+//     大小写不同的同名头视为同一个键（如 WithHeader("X-API-Key", a) 后再
+//     WithHeader("x-api-key", b) 结果为 b）；
+//   - 同一 map 内若规范化后多个键冲突且取值不同（如同时写 "X-API-Key" 与
+//     "x-api-key" 两个不同值），构造期经 setConstructErr 显式报错（不依赖
+//     map 随机遍历顺序决定赢家）；取值相同的重复键视为同一赋值、不报错；
 //   - 若声明了 Authorization，会覆盖 WithBearerToken/WithBasicAuth 注入的鉴权
 //     头（静态头在 base 鉴权补齐之后执行 Set）——API-Key 形态的鉴权这正是
 //     目标场景；Bearer/Basic 与 API-Key 混用属于罕见的显式声明，以静态头为准。
@@ -153,10 +160,33 @@ func WithHeaders(headers map[string]string) ClientOption {
 		if len(headers) == 0 {
 			return
 		}
-		if c.headers == nil {
-			c.headers = make(map[string]string, len(headers))
+		// 排序后处理：同 map 规范化冲突的报错内容与处理顺序确定，不随 map
+		// 遍历随机性漂移。
+		keys := make([]string, 0, len(headers))
+		for k := range headers {
+			keys = append(keys, k)
 		}
-		for k, v := range headers {
+		slices.Sort(keys)
+		canonical := make(map[string]string, len(headers))
+		for _, k := range keys {
+			ck := textproto.CanonicalMIMEHeaderKey(k)
+			if ck == "" {
+				c.setConstructErr(pkgerrors.Newf(
+					"httpx: WithHeaders: 非法空头名 %q（无法规范化为合法 HTTP 头）", k))
+				return
+			}
+			if prev, dup := canonical[ck]; dup && prev != headers[k] {
+				c.setConstructErr(pkgerrors.Newf(
+					"httpx: WithHeaders: 头 %q 规范化后重复且取值冲突（%q vs %q）——同一 map 请使用单一大小写",
+					ck, prev, headers[k]))
+				return
+			}
+			canonical[ck] = headers[k]
+		}
+		if c.headers == nil {
+			c.headers = make(map[string]string, len(canonical))
+		}
+		for k, v := range canonical {
 			c.headers[k] = v
 		}
 	}
@@ -352,7 +382,8 @@ func (c *Client) SetTarget(target string) {
 //
 // ctx 已取消的请求在 Allow 处短路返回 ctx.Err()，不消耗熔断统计（canonical
 // 熔断器契约；gobreaker 时代取消被计为一次失败——口径随引擎统一，取消是
-// 调用方收手，不该惩罚对端）。
+// 调用方收手，不该惩罚对端）。请求执行期间（next 返回）的 context.Canceled
+// 同样不计失败（不调用 p.Fail）：否则 cancel 风暴仍可把健康依赖熔断。
 func WithCircuitBreaker(brk breaker.Breaker) ClientOption {
 	return func(c *Client) {
 		if brk == nil {
@@ -394,7 +425,11 @@ func WithCircuitBreaker(brk breaker.Breaker) ClientOption {
 						execErr = &httpStatusError{code: code}
 					}
 				}
-				if execErr != nil {
+				// context.Canceled（含包装链）是调用方主动收手，不计熔断失败：
+				// 否则调用方取消请求的并发风暴会把健康依赖熔断。p.Pass 闭合
+				// 本次承诺（避免半开探测挂起等待），与 canonical Breaker 的
+				// FailureGen ctx 门同口径。
+				if execErr != nil && !errors.Is(execErr, context.Canceled) {
 					p.Fail() // 网络错误与 5xx 计失败（fixed 口径，见函数注释）
 				} else {
 					p.Pass()
