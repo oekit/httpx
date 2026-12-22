@@ -1,3 +1,9 @@
+## [v0.18.0] — 2026-12-22
+
+- BREAKING(loadbalance): 删除 NormalizeSelectorName 历史别名归一（round_robin/weighted_round_robin/weighted_random），策略名只认规范名；删除 DoneInfo 死字段 BytesSent/BytesReceived
+BREAKING: resolveEndpoint 删除选点失败静默回落 baseURL 的兼容降级（统一上抛选点错误）；WithPriorityQueue/WithSafeDial 构造期校验错误改经 NewClient 返回
+chore(deps): 适配 concurrency v0.53.0 / metrics v0.6.0 接口收口 + 地板波
+
 ## [v0.17.0] — 2026-12-20
 
 - fix: NewClient 缺省补 WithWriteTimeout 30s（此前 hertz 零值=写不限，读有硬顶写没有）+ 一等入口 WithWriteTimeout（d≤0 构造期拒绝，WithHertzOption 逃生舱）；NewEndpointManager 对 resolver≠nil 且 refreshInterval≤0 构造期 fail-fast（此前静默构建永不刷新面）；构造器形态 godoc 钉注（httpx#400）
