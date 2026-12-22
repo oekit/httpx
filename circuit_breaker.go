@@ -83,7 +83,7 @@ func (o *breakerObserver) sample(c *Client) {
 	httpLog.Warn("circuit breaker state change", "name", o.brk.Name(),
 		"from", old.String(), "to", cs.String())
 	if c.metrics != nil {
-		c.metrics.rm.ObserveTransitionTyped(c.service, metricsKind, old, cs)
+		c.metrics.rm.ObserveTransitionTyped(c.service, metricsKind, old, cs, "")
 	}
 }
 
@@ -91,6 +91,6 @@ func (o *breakerObserver) sample(c *Client) {
 // 半开被拒语义上就是「熔断尚未放行」，#235 口径保持不变）。
 func (o *breakerObserver) rejected(c *Client) {
 	if c.metrics != nil {
-		c.metrics.rm.ObserveRejected(c.service, metricsKind)
+		c.metrics.rm.ObserveRejected(c.service, metricsKind, "")
 	}
 }
