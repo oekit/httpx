@@ -64,10 +64,19 @@ func (c *Client) releasePriority(priority Priority) {
 // DoneInfo 以传输层最终错误回写（成功为 nil，Err 非 nil 即 P2C 摘除信号）；
 // 传输层失败按 failVerb 包装——"request failed"/"upload failed" 各入口
 // 历史文案保持不变。
+//
+// 调用方取消（context.Canceled，含包装链）按调用方侧错误回写
+// DoneInfo{Err:nil, CallerFault:true}：取消不是节点故障（Err nil 不触发
+// p2c 1s 惩罚），且请求未完成/未触达的耗时不是节点延迟样本（CallerFault
+// 让自适应选择器跳过 EWMA 采样）。错误本身仍原样返回调用方。
 func (c *Client) doWithLBDone(ctx context.Context, req *protocol.Request, resp *protocol.Response, lbDone loadbalance.DoneFunc, failVerb string) error {
 	err := c.client.Do(ctx, req, resp)
 	if lbDone != nil {
-		lbDone(ctx, loadbalance.DoneInfo{Err: err})
+		if errors.Is(err, context.Canceled) {
+			lbDone(ctx, loadbalance.DoneInfo{Err: nil, CallerFault: true})
+		} else {
+			lbDone(ctx, loadbalance.DoneInfo{Err: err})
+		}
 	}
 	if err != nil {
 		return errors.Wrapf(err, "%s: %s", c.service, failVerb)
