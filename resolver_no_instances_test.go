@@ -75,14 +75,31 @@ func TestNNSResolver_EmptyInstances_IsTerminalState(t *testing.T) {
 	}
 }
 
+// newManualEndpointManager 构造「无后台刷新循环」的 EndpointManager（#427）：
+// resolver 传 nil 不启动 refreshLoop（refreshInterval 仍按同一推导给出
+// stale 上界），随后注入 resolver、由测试手动驱动 refreshNodes——手动推进
+// 与后台首刷不再并发。
+//
+// 修复前相关用例直接 NewEndpointManager(resolver, nil, interval)：构造器
+// 立即启动后台首刷，若它在测试改 stub（如缩容到 0）之前读到旧实例、又晚于
+// 手动 refreshNodes 才落盘，会把已清空的缩容终态覆盖回旧节点（偶发、调度
+// 即可触发，与 -race 无关）。
+func newManualEndpointManager(resolver ServiceResolver, refreshInterval time.Duration) *EndpointManager {
+	// resolver 传 nil：不启动 refreshLoop（#400 的「resolver 非 nil 时
+	// refreshInterval 必须为正」校验同样满足——interval 仍传正值以推导
+	// stale 上界）。
+	m := NewEndpointManager(nil, nil, refreshInterval)
+	m.resolver = resolver
+	return m
+}
+
 // TestEndpointManager_ScaledToZero_ClearsSnapshotAndReportsNoInstances 钉住
 // 缩容到 0 的传播链（#357）：快照清空 + Pick 返回可分流的 ErrNoInstances。
 func TestEndpointManager_ScaledToZero_ClearsSnapshotAndReportsNoInstances(t *testing.T) {
 	stub := &mutableNNSClient{instances: []registry.Instance{{IP: "10.0.0.1", Port: 8080}}}
-	// #400 起 resolver 非 nil 时 refreshInterval 必须为正（构造期 panic 挡
-	// 「静默不刷新面」）；测试改为「长周期 + 手动驱动 refreshNodes」的确定性
-	// 形态——首轮后台刷新与手动刷新读同一份 stub 状态，结果收敛，Stop 兜底。
-	m := NewEndpointManager(NewNNSResolver("svc", stub), nil, time.Hour)
+	// 无后台刷新循环 + 手动驱动 refreshNodes（#427）：确定性推进 stub 状态，
+	// 不再有在途后台首刷把缩容终态回写覆盖。
+	m := newManualEndpointManager(NewNNSResolver("svc", stub), time.Hour)
 	defer m.Stop()
 	ctx := context.Background()
 
@@ -112,8 +129,8 @@ func TestEndpointManager_ScaledToZero_ClearsSnapshotAndReportsNoInstances(t *tes
 // 不变（#357）：resolver 报错 ⇒ 保留缓存快照（缓存降级），不进入终态。
 func TestEndpointManager_TransientFailure_KeepsCachedNodes(t *testing.T) {
 	stub := &mutableNNSClient{instances: []registry.Instance{{IP: "10.0.0.1", Port: 8080}}}
-	// #400 同款确定性形态（见 ScaledToZero 用例注释）：长周期 + 手动驱动。
-	m := NewEndpointManager(NewNNSResolver("svc", stub), nil, time.Hour)
+	// #427 同款无后台循环形态（见 newManualEndpointManager 注释）：手动驱动。
+	m := newManualEndpointManager(NewNNSResolver("svc", stub), time.Hour)
 	defer m.Stop()
 	ctx := context.Background()
 
@@ -137,16 +154,18 @@ func TestEndpointManager_TransientFailure_KeepsCachedNodes(t *testing.T) {
 func TestEndpointManager_StaleSnapshotAgesOut(t *testing.T) {
 	const interval = 20 * time.Millisecond
 	stub := &mutableNNSClient{instances: []registry.Instance{{IP: "10.0.0.1", Port: 8080}}}
-	m := NewEndpointManager(NewNNSResolver("svc", stub), nil, interval)
+	// 无后台刷新循环（#427）：interval 仍决定 stale 上界（staleFactor × interval），
+	// 但刷新全由测试手动驱动，不存在在途后台写入。
+	m := newManualEndpointManager(NewNNSResolver("svc", stub), interval)
 	ctx := context.Background()
+	defer m.Stop()
 
 	m.refreshNodes(ctx)
 	if len(m.GetNodes()) != 1 {
 		t.Fatalf("first refresh: len(nodes) = %d, want 1", len(m.GetNodes()))
 	}
-	// 停掉后台刷新循环，改为手动驱动（确定性）：stale 上界只与快照年龄有关
-	m.Stop()
 
+	// 手动驱动（确定性）：stale 上界只与快照年龄有关
 	stub.set(nil, errors.New("nns down"))
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
