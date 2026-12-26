@@ -1,3 +1,9 @@
+## [v0.19.1] — 2026-12-26
+
+- 头名与头值构造期按 RFC 7230 校验；ctx 截止/取消约束在途请求；熔断拒绝不再惩罚 p2c 健康节点（#420 #421 #422）
+
+关联问题单：httpx#420、httpx#421、httpx#422。
+
 ## [v0.19.0] — 2026-12-23
 
 - fix: WithHeader/WithHeaders 使用 CanonicalMIMEHeaderKey 归一化，后写覆盖，同 map 冲突构造期报错
