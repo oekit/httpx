@@ -228,3 +228,62 @@ func TestWithHeaders_SameMapCanonicalSameValueAllowed(t *testing.T) {
 		t.Errorf("X-API-Key = %q, want same", got)
 	}
 }
+
+// TestWithHeaders_RejectsInvalidHeaderNameAndValue 回归（#420）：
+// CanonicalMIMEHeaderKey 只对空串返回空串，空格/冒号/CRLF 等非法头名会被
+// 原样返回——此前构造期只拦空串，非法头名/含 CRLF 的头值放行到请求期。
+// 修复后 WithHeaders/WithHeader 在构造期按 RFC 7230 显式报错。
+func TestWithHeaders_RejectsInvalidHeaderNameAndValue(t *testing.T) {
+	badKeys := []string{
+		"",
+		"X Bad",
+		"X\nY",
+		"X\r\nY",
+		"X:Y",
+		"X\tY",
+		"\x01X",
+	}
+	for _, k := range badKeys {
+		c, err := NewClient("svc", WithBaseURL("http://example.com"), WithHeader(k, "v"))
+		if err == nil {
+			c.Close(context.Background())
+			t.Errorf("WithHeader(%q, v): expected construct error for invalid header name", k)
+			continue
+		}
+		if !strings.Contains(err.Error(), "WithHeaders") || !strings.Contains(err.Error(), "非法头名") {
+			t.Errorf("WithHeader(%q, v) error = %v, want WithHeaders invalid-name guidance", k, err)
+		}
+	}
+
+	badValues := []string{
+		"ok\r\nInjected: 1",
+		"value\nnext",
+		"value\rnext",
+		"nul\x00byte",
+		"ctrl\x01byte",
+	}
+	for _, v := range badValues {
+		c, err := NewClient("svc", WithBaseURL("http://example.com"), WithHeader("X-Test", v))
+		if err == nil {
+			c.Close(context.Background())
+			t.Errorf("WithHeader(X-Test, %q): expected construct error for invalid header value", v)
+			continue
+		}
+		if !strings.Contains(err.Error(), "WithHeaders") || !strings.Contains(err.Error(), "非法字符") {
+			t.Errorf("WithHeader(X-Test, %q) error = %v, want WithHeaders invalid-value guidance", v, err)
+		}
+	}
+
+	// 合法 token 头名与普通值不受误伤。
+	c, err := NewClient("svc",
+		WithBaseURL("http://example.com"),
+		WithHeaders(map[string]string{
+			"X-API_Key.1": "valid-value",
+			"X-Other":     "with\ttab",
+		}),
+	)
+	if err != nil {
+		t.Fatalf("valid headers rejected: %v", err)
+	}
+	c.Close(context.Background())
+}
