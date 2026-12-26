@@ -147,9 +147,9 @@ func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		fullURL = scheme + "://" + req.URL.Host + fullURL
 	}
 
-	hreq, hresp := protocol.AcquireRequest(), protocol.AcquireResponse()
-	defer protocol.ReleaseRequest(hreq)
-	defer protocol.ReleaseResponse(hresp)
+	// 每请求独立分配（不入池）：ctx 取消后 doWithContext 的后台 goroutine
+	// 可能仍在收尾，池化释放会与之产生 use-after-release（#421）。
+	hreq, hresp := &protocol.Request{}, &protocol.Response{}
 
 	hreq.SetMethod(req.Method)
 	hreq.SetRequestURI(fullURL)

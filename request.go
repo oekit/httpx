@@ -11,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/hertz/pkg/protocol"
+	"github.com/oekit/concurrency/async"
 	"github.com/oekit/httpx/codec"
 	"github.com/oekit/httpx/loadbalance"
 	errors "github.com/oekit/pkg/errors"
@@ -65,14 +67,15 @@ func (c *Client) releasePriority(priority Priority) {
 // 传输层失败按 failVerb 包装——"request failed"/"upload failed" 各入口
 // 历史文案保持不变。
 //
-// 调用方取消（context.Canceled，含包装链）按调用方侧错误回写
-// DoneInfo{Err:nil, CallerFault:true}：取消不是节点故障（Err nil 不触发
+// 调用方取消（context.Canceled，含包装链）与熔断拒绝（ErrCircuitOpen，
+// 请求在 Send 之前被短路、节点零触达）按调用方侧错误回写
+// DoneInfo{Err:nil, CallerFault:true}：都不是节点故障（Err nil 不触发
 // p2c 1s 惩罚），且请求未完成/未触达的耗时不是节点延迟样本（CallerFault
 // 让自适应选择器跳过 EWMA 采样）。错误本身仍原样返回调用方。
 func (c *Client) doWithLBDone(ctx context.Context, req *protocol.Request, resp *protocol.Response, lbDone loadbalance.DoneFunc, failVerb string) error {
-	err := c.client.Do(ctx, req, resp)
+	err := c.doWithContext(ctx, req, resp)
 	if lbDone != nil {
-		if errors.Is(err, context.Canceled) {
+		if errors.Is(err, context.Canceled) || errors.Is(err, ErrCircuitOpen) {
 			lbDone(ctx, loadbalance.DoneInfo{Err: nil, CallerFault: true})
 		} else {
 			lbDone(ctx, loadbalance.DoneInfo{Err: err})
@@ -82,6 +85,55 @@ func (c *Client) doWithLBDone(ctx context.Context, req *protocol.Request, resp *
 		return errors.Wrapf(err, "%s: %s", c.service, failVerb)
 	}
 	return nil
+}
+
+// doWithContext 在传输层执行请求并让 ctx 的截止/取消对在途请求生效（#421）。
+//
+// hertz v0.10.6 只在重试循环顶部检查 ctx.Done，拨号/写/读各阶段只认
+// DialTimeout/ReadTimeout/WriteTimeout（RequestTimeout 仅由 DoDeadline/
+// DoTimeout 设置），ctx.Deadline 从不进入各阶段预算——请求一旦发出，
+// ctx 到期/取消对在途 I/O 零作用，WithStream（读超时=0）下调用方可被
+// 无限挂住。修复：
+//   - 有 deadline 时走 hertz 的 DoDeadline（RequestTimeout 映射进
+//     calcTimeout），让底层 I/O 预算也按 ctx deadline 收敛；
+//   - 可取消 ctx（ctx.Done() != nil）在独立 goroutine 执行请求，主路径
+//     select ctx.Done 即刻返回 ctx.Err()，不再等固定 dial/read/write 超时。
+//
+// 注意：ctx 取消后后台 goroutine 仍会持有本次请求对象直至传输层自然收尾
+// （有 deadline 时由 RequestTimeout 封顶；无 deadline 的纯取消由客户端
+// 配置的 dial/read/write 超时封顶），因此调用方（exec/RoundTrip）不得把
+// req/resp 放回对象池——改为每请求独立分配，避免 use-after-release。
+func (c *Client) doWithContext(ctx context.Context, req *protocol.Request, resp *protocol.Response) error {
+	if ctx == nil {
+		return c.client.Do(context.Background(), req, resp)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if ctx.Done() == nil {
+		return c.client.Do(ctx, req, resp)
+	}
+	done := make(chan error, 1)
+	async.GoSafeWithErrChannel(done, func() error {
+		if deadline, ok := ctx.Deadline(); ok {
+			return c.client.DoDeadline(ctx, req, resp, deadline)
+		}
+		return c.client.Do(ctx, req, resp)
+	})
+	select {
+	case err := <-done:
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if err != nil {
+			if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+				return context.DeadlineExceeded
+			}
+		}
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // exec 是 DoCodec/DoRaw/DoDetail/UploadFile/UploadBytes 五个封装方法共用
@@ -114,9 +166,9 @@ func (c *Client) exec(ctx context.Context, method, path, action, failVerb string
 		return 0, nil, rerr
 	}
 
-	req, resp := protocol.AcquireRequest(), protocol.AcquireResponse()
-	defer protocol.ReleaseRequest(req)
-	defer protocol.ReleaseResponse(resp)
+	// 每请求独立分配（不入池）：ctx 取消后 doWithContext 的后台 goroutine
+	// 可能仍在收尾，池化释放会与之产生 use-after-release（#421）。
+	req, resp := &protocol.Request{}, &protocol.Response{}
 
 	req.SetMethod(method)
 	req.SetRequestURI(fullURL)

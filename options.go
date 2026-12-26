@@ -146,6 +146,9 @@ func WithBasicAuth(user, password string) ClientOption {
 //     只读 map，并发安全）；键名按 textproto.CanonicalMIMEHeaderKey 规范化，
 //     大小写不同的同名头视为同一个键（如 WithHeader("X-API-Key", a) 后再
 //     WithHeader("x-api-key", b) 结果为 b）；
+//   - 头名/头值在构造期做 RFC 7230 校验（#420）：头名必须是合法 token（拒空串、
+//     空格、冒号、CR/LF 与控制字符），头值拒 CR/LF/NUL 等控制字符（防请求头
+//     注入）；非法值经 setConstructErr 使 NewClient 显式报错，不再放行到请求期；
 //   - 同一 map 内若规范化后多个键冲突且取值不同（如同时写 "X-API-Key" 与
 //     "x-api-key" 两个不同值），构造期经 setConstructErr 显式报错（不依赖
 //     map 随机遍历顺序决定赢家）；取值相同的重复键视为同一赋值、不报错；
@@ -169,10 +172,20 @@ func WithHeaders(headers map[string]string) ClientOption {
 		slices.Sort(keys)
 		canonical := make(map[string]string, len(headers))
 		for _, k := range keys {
+			if !validHeaderFieldName(k) {
+				c.setConstructErr(pkgerrors.Newf(
+					"httpx: WithHeaders: 非法头名 %q（必须为 RFC 7230 token 字符，不得为空或含空格/冒号/CR/LF/控制字符）", k))
+				return
+			}
+			if !validHeaderFieldValue(headers[k]) {
+				c.setConstructErr(pkgerrors.Newf(
+					"httpx: WithHeaders: 头 %q 的值含非法字符（不得含 CR/LF/NUL 等控制字符，防止请求头注入）", k))
+				return
+			}
 			ck := textproto.CanonicalMIMEHeaderKey(k)
 			if ck == "" {
 				c.setConstructErr(pkgerrors.Newf(
-					"httpx: WithHeaders: 非法空头名 %q（无法规范化为合法 HTTP 头）", k))
+					"httpx: WithHeaders: 非法头名 %q（无法规范化为合法 HTTP 头）", k))
 				return
 			}
 			if prev, dup := canonical[ck]; dup && prev != headers[k] {
@@ -196,6 +209,40 @@ func WithHeaders(headers map[string]string) ClientOption {
 // 多个头逐条声明时比拼 map 更顺手；成批声明用 WithHeaders。
 func WithHeader(key, value string) ClientOption {
 	return WithHeaders(map[string]string{key: value})
+}
+
+// validHeaderFieldName 按 RFC 7230 token 字符集校验 HTTP 头名（#420）：
+// textproto.CanonicalMIMEHeaderKey 只对空串返回空串，含空格/冒号/CRLF 的
+// 非法头名会原样返回，不能单靠规范化结果判合法。
+func validHeaderFieldName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '!' || c == '#' || c == '$' || c == '%' || c == '&' ||
+			c == '\'' || c == '*' || c == '+' || c == '-' || c == '.' ||
+			c == '^' || c == '_' || c == '`' || c == '|' || c == '~':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validHeaderFieldValue 校验 HTTP 头值（#420）：允许 HTAB、可见 ASCII 与
+// obs-text（>=0x80），拒绝 CR/LF/NUL 及其他控制字符/DEL（请求头注入面）。
+func validHeaderFieldValue(v string) bool {
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if c == '	' || (c >= 0x20 && c != 0x7f) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // WithCookieJar 为客户端设置 Cookie Jar。
