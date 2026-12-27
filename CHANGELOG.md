@@ -1,3 +1,10 @@
+## [v0.20.0] — 2026-12-27
+
+- loadbalance: ConsistentHashSelector 新增 WithConsistentDoneHook 选项，Select 的 done 回调转发该 hook（#432）
+- codec: FormCodec slice 解码仅单值逗号形态 TrimSpace，元素空白保真（#433）
+
+关联问题单：httpx#432、httpx#433。
+
 ## [v0.19.2] — 2026-12-26
 
 - 修复 resolver 三个用例 flaky：改用无后台刷新循环的手动驱动 refreshNodes，消除旧快照回写覆盖缩容终态（#427）
