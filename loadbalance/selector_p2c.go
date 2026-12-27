@@ -37,6 +37,11 @@ type p2cSelector struct {
 	// 剩纯 map 读（修复前每请求分配 live map + 两次全量遍历）。思路同
 	// ConsistentHashSelector.sameViewLocked 的「视图未变即复用」。
 	lastLive []string
+	// live 当前候选地址集合（与 lastLive 同代，每次 prune 重建）：done 回写
+	// 时按它闸门——在途请求 Select 时地址还在候选、done 时视图已切换把该
+	// 地址清掉，直接写回会让「视图未变跳过清理」永久保留离线地址统计
+	// （违背 #170 的清理语义），故候选外地址（含已下线）不写回。
+	live map[string]struct{}
 }
 
 func newP2CSelector(opts ...SelectorOption) *p2cSelector {
@@ -47,6 +52,7 @@ func newP2CSelector(opts ...SelectorOption) *p2cSelector {
 	return &p2cSelector{
 		cfg:         cfg,
 		ewma:        make(map[string]float64),
+		live:        make(map[string]struct{}),
 		penaltyNano: float64(p2cErrorPenalty.Nanoseconds()),
 	}
 }
@@ -128,6 +134,7 @@ func (s *p2cSelector) pruneEWMALocked(cand []Node) {
 			delete(s.ewma, addr)
 		}
 	}
+	s.live = live
 	if cap(s.lastLive) >= len(cand) {
 		s.lastLive = s.lastLive[:0]
 	} else {
@@ -160,8 +167,12 @@ func (s *p2cSelector) makeDone(n Node, start time.Time) DoneFunc {
 			sample += s.penaltyNano
 		}
 		s.mu.Lock()
-		old := s.ewma[addr]
-		s.ewma[addr] = old*p2cAlpha + sample*(1-p2cAlpha)
+		// 只回写仍在候选视图内的地址：Select 时在候选、done 时已被视图切换
+		// 清理掉的离线地址不得复活（#170 清理语义；见 live 字段注释）。
+		if _, ok := s.live[addr]; ok {
+			old := s.ewma[addr]
+			s.ewma[addr] = old*p2cAlpha + sample*(1-p2cAlpha)
+		}
 		s.mu.Unlock()
 		if s.cfg != nil && s.cfg.doneHook != nil {
 			s.cfg.doneHook(ctx, n, di)

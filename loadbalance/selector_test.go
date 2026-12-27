@@ -466,3 +466,40 @@ func TestSelectorP2C_FilteredCandidatesPrune(t *testing.T) {
 		t.Error("filtered-out address ewma must be pruned (historical behavior)")
 	}
 }
+
+// TestSelectorP2C_LateDoneDoesNotResurrectPrunedEwma 钉住 #170 的边界：
+// 旧视图请求的 done 回调若迟到（Select 时地址还在候选、done 时视图已切换
+// 把该地址清理掉），不得把已清理的地址重新写回 EWMA 表；否则随后视图未变
+// （跳过清理）时该离线地址统计永久残留，len(ewma) 超出候选视图。
+func TestSelectorP2C_LateDoneDoesNotResurrectPrunedEwma(t *testing.T) {
+	s := newP2CSelector()
+	ctx := context.Background()
+
+	// 旧视图只有 a：拿到 a 的 done 闭包（模拟在途请求尚未回报）
+	_, doneA, err := s.Select(ctx, nodesOf("a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 视图切换为只有 b：a 被清理并离开候选
+	if _, _, err := s.Select(ctx, nodesOf("b")); err != nil {
+		t.Fatal(err)
+	}
+
+	// 迟到的 a 回报：不得把 a 重新写回 EWMA
+	doneA(ctx, DoneInfo{})
+
+	// 视图保持 [b]（未变）：若迟到回报写回，此处会跳过清理而永久残留
+	if _, _, err := s.Select(ctx, nodesOf("b")); err != nil {
+		t.Fatal(err)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, stale := s.ewma["a"]; stale {
+		t.Errorf("late done resurrected pruned ewma for offline address a: %v", s.ewma)
+	}
+	if len(s.ewma) > 1 {
+		t.Errorf("ewma entries must stay within current candidate view: got %d entries %v", len(s.ewma), s.ewma)
+	}
+}
