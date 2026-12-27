@@ -210,7 +210,10 @@ func setScalar(fv reflect.Value, raw string) error {
 		}
 		fv.SetUint(n)
 	case reflect.Float32, reflect.Float64:
-		f, err := strconv.ParseFloat(raw, 64)
+		// 按目标字段位宽解析：64 位解析后 SetFloat 对 float32 越界值静默
+		// 变 ±Inf（1e40 写进 float32 得 +Inf、err 为 nil），与整数分支
+		// #109 的「按位宽报错」口径及 encoding/json 越界报错语义对齐
+		f, err := strconv.ParseFloat(raw, fv.Type().Bits())
 		if err != nil {
 			return pkgerrors.Wrapf(err, "parse float %q", raw)
 		}
