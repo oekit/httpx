@@ -1,3 +1,9 @@
+## [v0.20.1] — 2026-12-27
+
+- WithRetryConfig 对负 initDelay / maxJitter 构造期报错，不再静默并入 0（#438）
+
+关联问题单：httpx#438。
+
 ## [v0.20.0] — 2026-12-27
 
 - loadbalance: ConsistentHashSelector 新增 WithConsistentDoneHook 选项，Select 的 done 回调转发该 hook（#432）
