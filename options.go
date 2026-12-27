@@ -513,12 +513,15 @@ func (e *httpStatusError) Error() string {
 //     的直接来源，超出构造期报错；
 //   - initDelay：指数退避基数，第 attempts 次重试等待 initDelay<<attempts
 //     （首次重试 attempts=1，即 2×initDelay，与 hertz BackOffDelayPolicy 同
-//     口径）；≤0 = 关闭指数退避（与 hertz 同口径）；
+//     口径）；0 = 显式关闭指数退避（与 concurrency/retry #136「零退避请显式
+//     设 0」同口径）；负值无意义（既非「关闭退避」也非有效基数），构造期
+//     报错（#438——此前负值与 0 同路被静默当成关闭退避，退避消失成热重试）；
 //   - maxDelay：单次重试延迟上限。**>0 封顶；0 = 显式「不封顶」**——此前
 //     godoc 写「retry.Delay 内部封顶」而 hertz 的封顶条件是 MaxDelay > 0，
 //     0 实际不封顶（文档与实现相反）；负值无意义（既非「不封顶」也非封顶），
 //     构造期报错；
-//   - maxJitter：随机抖动上限，实际等待 = 计算值 + [0, maxJitter)；≤0 = 不抖。
+//   - maxJitter：随机抖动上限，实际等待 = 计算值 + [0, maxJitter)；0 = 显式
+//     不抖；负值无意义（既非「不抖」也非有效抖动上限），构造期报错（#438）。
 //
 // 单次等待 = initDelay<<attempts + [0, maxJitter)，maxDelay>0 时封顶；
 // 指数档位**溢出饱和**为 MaxInt64 而非回绕成负值（hertz 的 `Delay << attempts`
@@ -569,10 +572,22 @@ func WithRetryConfig(maxAttempts uint, initDelay, maxDelay, maxJitter time.Durat
 				maxAttempts, maxRetryAttempts))
 			return
 		}
+		if initDelay < 0 {
+			c.setConstructErr(pkgerrors.Newf(
+				"httpx: WithRetryConfig: initDelay=%s 不能为负——负值既不是「指数退避基数」也不是文档化的「0 = 关闭退避」，只会被静默当成关闭退避（重试零等待、热重试）放行；需要退避请传正值，明确关闭退避请传 0",
+				initDelay))
+			return
+		}
 		if maxDelay < 0 {
 			c.setConstructErr(pkgerrors.Newf(
 				"httpx: WithRetryConfig: maxDelay=%s 不能为负——负值既不是「封顶」也不是文档化的「0 = 不封顶」，只会被静默当成不封顶放行；需要封顶请传正值，明确不封顶请传 0",
 				maxDelay))
+			return
+		}
+		if maxJitter < 0 {
+			c.setConstructErr(pkgerrors.Newf(
+				"httpx: WithRetryConfig: maxJitter=%s 不能为负——负值既不是「抖动上限」也不是文档化的「0 = 不抖」，只会被静默当成不抖动放行；需要抖动请传正值，明确不抖请传 0",
+				maxJitter))
 			return
 		}
 		c.retryPolicy = &retryPolicy{

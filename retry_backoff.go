@@ -46,7 +46,8 @@ type retryPolicy struct {
 //   - maxDelay <= 0 是**显式不封顶**（WithRetryConfig godoc 承诺的语义），
 //     只在 >0 时封顶；
 //   - 抖动 [0, maxJitter) 与 hertz RandomDelayPolicy 同口径（maxJitter <= 0
-//     不抖），且加法同样饱和，不会把接近 MaxInt64 的退避加成负值。
+//     不抖；构造期已拒绝负值，#438），且加法同样饱和，不会把接近 MaxInt64
+//     的退避加成负值。
 func (p *retryPolicy) delay(attempts uint, hint time.Duration, hasHint bool) time.Duration {
 	var d time.Duration
 	// 负建议视为无效（ParseRetryAfter 不会产出负值，防御下游自造 hint）
@@ -90,6 +91,8 @@ func retryAfterHint(resp *protocol.Response) (time.Duration, bool) {
 // 「maxDelay<=0 显式不封顶」分支管，SaturatedBackoff 的 maxDelay<=0 是
 // 「返回 initial」，两者不同，不可直接透传）。
 func (p *retryPolicy) backoff(attempts uint) time.Duration {
+	// initDelay <= 0 关闭退避：0 是 WithRetryConfig 的显式「关闭」，负值在
+	// 构造期被拒绝（#438），此处 <= 0 兼作防御。
 	if p.initDelay <= 0 {
 		return 0
 	}

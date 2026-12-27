@@ -197,6 +197,26 @@ func TestWithRetryConfig_ConstructValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("负 initDelay 报错（#438：不得静默并入「0 = 关闭退避」）", func(t *testing.T) {
+		_, err := NewClient("neg-init", WithRetryConfig(3, -500*time.Millisecond, 0, 0))
+		if err == nil {
+			t.Fatal("initDelay<0 应构造期报错")
+		}
+		if !strings.Contains(err.Error(), "initDelay") {
+			t.Errorf("err = %v, want 提及 initDelay", err)
+		}
+	})
+
+	t.Run("负 maxJitter 报错（#438：不得静默并入「0 = 不抖」）", func(t *testing.T) {
+		_, err := NewClient("neg-jitter", WithRetryConfig(3, time.Millisecond, 0, -time.Millisecond))
+		if err == nil {
+			t.Fatal("maxJitter<0 应构造期报错")
+		}
+		if !strings.Contains(err.Error(), "maxJitter") {
+			t.Errorf("err = %v, want 提及 maxJitter", err)
+		}
+	})
+
 	t.Run("合法边界通过", func(t *testing.T) {
 		for _, opts := range [][]ClientOption{
 			{WithRetryConfig(maxRetryAttempts, time.Millisecond, time.Second, time.Millisecond)},
