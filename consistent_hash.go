@@ -31,10 +31,14 @@ type consistentNode struct {
 // 节点权重按比例折算虚拟副本数（等权均值归一，clamp 到 [1, 4×base]），
 // 注册中心权重配置照常生效。
 //
+// 调用结果采集经 WithConsistentDoneHook（与 loadbalance.WithDoneHook 同一
+// 接口形态）；一致哈希不参与 EWMA 决策，hook 仅采集（#432）。
+//
 // v0.4.0 起替代 ConsistentHashBalance（BalanceStrategy 形态已删除）。
 type ConsistentHashSelector struct {
 	replicas int
 	hashFunc func([]byte) uint64
+	doneHook func(ctx context.Context, n loadbalance.Node, di loadbalance.DoneInfo)
 
 	mu    sync.RWMutex
 	nodes []loadbalance.Node // 当前环对应的节点列表（变更检测）
@@ -63,6 +67,18 @@ func WithConsistentHashFunc(fn func([]byte) uint64) ConsistentHashOption {
 	}
 }
 
+// WithConsistentDoneHook 订阅每次调用的结果回写（采集入口，与
+// loadbalance.WithDoneHook 同签名同语义）。一致哈希不参与 EWMA 决策，
+// hook 仅采集——与 roundrobin/random/weighted/p2c 四策略的采集面保持
+// 一致（#432）；nil 被忽略。
+func WithConsistentDoneHook(fn func(ctx context.Context, n loadbalance.Node, di loadbalance.DoneInfo)) ConsistentHashOption {
+	return func(b *ConsistentHashSelector) {
+		if fn != nil {
+			b.doneHook = fn
+		}
+	}
+}
+
 // NewConsistentHashSelector 创建一致性哈希选择器。
 func NewConsistentHashSelector(opts ...ConsistentHashOption) (*ConsistentHashSelector, error) {
 	b := &ConsistentHashSelector{
@@ -82,7 +98,7 @@ func (b *ConsistentHashSelector) Select(ctx context.Context, nodes []loadbalance
 		return nil, nil, loadbalance.ErrNoAvailable
 	}
 	if len(cand) == 1 {
-		return cand[0], func(context.Context, loadbalance.DoneInfo) {}, nil
+		return cand[0], b.doneFunc(cand[0]), nil
 	}
 
 	ring := b.ringFor(cand)
@@ -92,7 +108,19 @@ func (b *ConsistentHashSelector) Select(ctx context.Context, nodes []loadbalance
 		i = 0 // 环回绕：取环上最小 hash 的节点
 	}
 	selected := cand[ring[i].idx]
-	return selected, func(ctx context.Context, di loadbalance.DoneInfo) {}, nil
+	return selected, b.doneFunc(selected), nil
+}
+
+// doneFunc 组装本次调用的 DoneFunc：把 DoneInfo 转发给实例级 doneHook
+// （与 loadbalance.makeDoneFunc 同一形态；未配置 hook 时为空操作，调用方
+// 仍可安全回调）。
+func (b *ConsistentHashSelector) doneFunc(n loadbalance.Node) loadbalance.DoneFunc {
+	hook := b.doneHook
+	return func(ctx context.Context, di loadbalance.DoneInfo) {
+		if hook != nil {
+			hook(ctx, n, di)
+		}
+	}
 }
 
 // ringFor 返回当前节点列表对应的环；列表变化时重建（权重已折算在副本数中，
