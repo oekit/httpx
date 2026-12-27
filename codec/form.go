@@ -18,6 +18,9 @@ import (
 // form 语义本身是平铺 kv，需要嵌套请改用 json codec。
 // slice 编码为重复键（k=v1&k=v2）；解码同时接受重复键与逗号分隔
 // （k=a,b,c → [a b c]，#110）——两种形态可并存（k=1,2&k=3 → [1 2 3]）。
+// 元素值按原样保真：#433 起仅「单值逗号分隔」的人写形态（len(raws)==1 且
+// 含 ","）对切分后的段做 TrimSpace，重复键/单值形态逐元素原样解码（与标量
+// 字段一致，Marshal→Unmarshal 往返不再静默剥除首尾空白）。
 // 注意：元素本身含逗号的 string slice 无法与逗号形态区分（本仓 Encode 会
 // 转义、ParseQuery 又还原成 ","），该形态请改用 json codec。
 type FormCodec struct{}
@@ -152,13 +155,23 @@ func formTagKey(f reflect.StructField) (key string, skip bool) {
 
 func setSlice(fv reflect.Value, raws []string) error {
 	// 逗号分隔形态（#110）：外部表单 API 常输出 k=a,b,c，逐值按 "," 切分
-	// （TrimSpace）后再解码；与重复键形态并存（k=1,2&k=3 → [1 2 3]）。
+	// 后再解码；与重复键形态并存（k=1,2&k=3 → [1 2 3]）。
 	// 修复前注释承诺「解码同样接受逗号分隔」但实现从不切分，逗号串被整体
 	// 塞进单个元素。
+	//
+	// TrimSpace 仅作用于「单值逗号分隔」的人写形态（len(raws)==1 且含 ","，
+	// #433）：重复键形态（本仓 Marshal 产出的 k=v1&k=v2 及单值不含逗号的
+	// k=v）逐元素原样保留——此前对每个元素无条件 TrimSpace，会把「 a 」
+	// 静默改成 "a"，与标量路径（setScalar 原样取值）不一致，且本仓
+	// Marshal→Unmarshal 自家往返有损（Encode 转义保真、Decode 主动改值）。
+	commaForm := len(raws) == 1 && strings.Contains(raws[0], ",")
 	var elems []string
 	for _, raw := range raws {
 		for _, part := range strings.Split(raw, ",") {
-			elems = append(elems, strings.TrimSpace(part))
+			if commaForm {
+				part = strings.TrimSpace(part)
+			}
+			elems = append(elems, part)
 		}
 	}
 	slice := reflect.MakeSlice(fv.Type(), len(elems), len(elems))

@@ -219,3 +219,68 @@ func TestFormCodec_EmptyTagNameFallsBackToFieldName(t *testing.T) {
 		t.Fatalf("decoded = %+v, want X=x Other=y", out)
 	}
 }
+
+// TestFormCodec_SliceElementWhitespacePreserved 回归（#433）：slice 元素
+// 保真——重复键/单值形态（本仓 Marshal 产出的形态）逐元素原样解码，仅
+// 「单值逗号分隔」的人写形态对切分后的段做 TrimSpace；标量字段与 slice
+// 字段口径一致（此前无条件 TrimSpace 让「 a 」静默变「a」）。
+func TestFormCodec_SliceElementWhitespacePreserved(t *testing.T) {
+	c := GetCodec("form")
+	type payload struct {
+		Name string   `form:"name"`
+		Tags []string `form:"tags"`
+	}
+	cases := []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{"repeated-key-whitespace-preserved", "tags=%20a%20&tags=%20b%20", []string{" a ", " b "}},
+		{"single-value-no-comma-preserved", "tags=%20code%20", []string{" code "}},
+		{"comma-form-human-trim", "tags=%20a%20,%20b", []string{"a", "b"}},
+		{"repeated-keys-with-comma-no-trim", "tags=%20a%20,%20b&tags=%20c%20", []string{" a ", " b", " c "}},
+		{"repeated-keys-still-split", "tags=1,2&tags=3", []string{"1", "2", "3"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out payload
+			if err := c.Unmarshal([]byte(tc.raw), &out); err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Tags) != len(tc.want) {
+				t.Fatalf("tags = %q, want %q", out.Tags, tc.want)
+			}
+			for i := range tc.want {
+				if out.Tags[i] != tc.want[i] {
+					t.Fatalf("tags[%d] = %q, want %q (all=%q)", i, out.Tags[i], tc.want[i], out.Tags)
+				}
+			}
+		})
+	}
+
+	// 标量保真（对照：标量路径本就不修剪）
+	var scalar payload
+	if err := c.Unmarshal([]byte("name=%20x%20"), &scalar); err != nil {
+		t.Fatal(err)
+	}
+	if scalar.Name != " x " {
+		t.Fatalf("scalar name = %q, want %q", scalar.Name, " x ")
+	}
+
+	// Marshal→Unmarshal 自家往返：含空白边界的 slice 元素保真
+	in := payload{Name: " x ", Tags: []string{" a ", " b "}}
+	enc, err := c.Marshal(&in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rt payload
+	if err := c.Unmarshal(enc, &rt); err != nil {
+		t.Fatal(err)
+	}
+	if rt.Name != in.Name {
+		t.Fatalf("round-trip name = %q, want %q", rt.Name, in.Name)
+	}
+	if len(rt.Tags) != 2 || rt.Tags[0] != " a " || rt.Tags[1] != " b " {
+		t.Fatalf("round-trip tags = %q, want %q (encoded=%q)", rt.Tags, in.Tags, enc)
+	}
+}

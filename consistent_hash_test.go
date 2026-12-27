@@ -3,6 +3,7 @@ package httpx
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"testing"
@@ -216,4 +217,88 @@ func TestDefaultConsistentHash_MatchesStdlibFnv1a(t *testing.T) {
 	if got := defaultConsistentHash([]byte("hello")); got != 0xa430d84680aabd0b {
 		t.Errorf("defaultConsistentHash(hello) = %#016x, want 0xa430d84680aabd0b（已知答案）", got)
 	}
+}
+
+// TestDoneHook_AllSelectors 回归（#432）：WithDoneHook 是 Selector 的统一
+// 结果采集入口。四策略经 loadbalance.WithDoneHook、一致性哈希经
+// WithConsistentDoneHook 都必须把 Select 返回的 done 回写到 hook——此前
+// 一致哈希的 done 是硬编码空函数且无安装入口，采集面静默消失。单节点
+// （len(cand)==1 短路分支）与多节点（哈希环分支）两条返回路径都覆盖。
+func TestDoneHook_AllSelectors(t *testing.T) {
+	type newSel func(fn func(context.Context, loadbalance.Node, loadbalance.DoneInfo)) (loadbalance.Selector, error)
+	cases := []struct {
+		name  string
+		newFn newSel
+	}{
+		{"roundrobin", func(fn func(context.Context, loadbalance.Node, loadbalance.DoneInfo)) (loadbalance.Selector, error) {
+			return loadbalance.NewSelector(loadbalance.StrategyRoundRobin, loadbalance.WithDoneHook(fn))
+		}},
+		{"random", func(fn func(context.Context, loadbalance.Node, loadbalance.DoneInfo)) (loadbalance.Selector, error) {
+			return loadbalance.NewSelector(loadbalance.StrategyRandom, loadbalance.WithDoneHook(fn))
+		}},
+		{"weighted", func(fn func(context.Context, loadbalance.Node, loadbalance.DoneInfo)) (loadbalance.Selector, error) {
+			return loadbalance.NewSelector(loadbalance.StrategyWeighted, loadbalance.WithDoneHook(fn))
+		}},
+		{"p2c", func(fn func(context.Context, loadbalance.Node, loadbalance.DoneInfo)) (loadbalance.Selector, error) {
+			return loadbalance.NewSelector(loadbalance.StrategyP2C, loadbalance.WithDoneHook(fn))
+		}},
+		{"consistent", func(fn func(context.Context, loadbalance.Node, loadbalance.DoneInfo)) (loadbalance.Selector, error) {
+			return NewConsistentHashSelector(WithConsistentDoneHook(fn))
+		}},
+	}
+	nodeSets := []struct {
+		name  string
+		addrs []string
+	}{
+		{"single-node", []string{"10.0.0.1:8080"}},
+		{"multi-node", []string{"10.0.0.1:8080", "10.0.0.2:8080", "10.0.0.3:8080"}},
+	}
+	for _, tc := range cases {
+		for _, ns := range nodeSets {
+			t.Run(tc.name+"/"+ns.name, func(t *testing.T) {
+				calls := 0
+				var gotNode loadbalance.Node
+				var gotDI loadbalance.DoneInfo
+				sel, err := tc.newFn(func(_ context.Context, n loadbalance.Node, di loadbalance.DoneInfo) {
+					calls++
+					gotNode, gotDI = n, di
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				n, done, err := sel.Select(context.Background(), consistentNodes(ns.addrs...), loadbalance.WithKey("k1"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if done == nil {
+					t.Fatal("Select 返回 nil DoneFunc")
+				}
+				wantErr := errors.New("boom")
+				done(context.Background(), loadbalance.DoneInfo{Err: wantErr})
+				if calls != 1 {
+					t.Fatalf("done hook 触发 %d 次, want 1（#432）", calls)
+				}
+				if gotNode == nil || gotNode.Address() != n.Address() {
+					t.Fatalf("done hook 节点 = %v, want 选中节点 %s", gotNode, n.Address())
+				}
+				if !errors.Is(gotDI.Err, wantErr) {
+					t.Fatalf("done hook DoneInfo.Err = %v, want boom", gotDI.Err)
+				}
+			})
+		}
+	}
+
+	// 未配置 hook 时 done 仍是可安全回调的非 nil 函数（默认行为不变）。
+	sel, err := NewConsistentHashSelector()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, done, err := sel.Select(context.Background(), consistentNodes("10.0.0.1:8080", "10.0.0.2:8080"), loadbalance.WithKey("k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done == nil {
+		t.Fatal("无 hook 时 Select 返回 nil DoneFunc")
+	}
+	done(context.Background(), loadbalance.DoneInfo{})
 }
