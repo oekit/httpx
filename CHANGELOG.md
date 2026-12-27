@@ -1,3 +1,9 @@
+## [v0.20.2] — 2026-12-28
+
+- fix: FormCodec 浮点按字段位宽解析；loadbalance P2C 迟到 done 不再复活离线节点 EWMA（#444 #446）
+
+关联问题单：httpx#444、httpx#446。
+
 ## [v0.20.1] — 2026-12-27
 
 - WithRetryConfig 对负 initDelay / maxJitter 构造期报错，不再静默并入 0（#438）
