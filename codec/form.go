@@ -16,13 +16,17 @@ import (
 // 键名取 `form:"..."` tag（缺省用字段名；`form:",omitempty"` 这类空名 tag
 // 同样回退字段名，#111）；嵌套结构与 map 不支持——
 // form 语义本身是平铺 kv，需要嵌套请改用 json codec。
-// slice 编码为重复键（k=v1&k=v2）；解码同时接受重复键与逗号分隔
-// （k=a,b,c → [a b c]，#110）——两种形态可并存（k=1,2&k=3 → [1 2 3]）。
-// 元素值按原样保真：#433 起仅「单值逗号分隔」的人写形态（len(raws)==1 且
-// 含 ","）对切分后的段做 TrimSpace，重复键/单值形态逐元素原样解码（与标量
-// 字段一致，Marshal→Unmarshal 往返不再静默剥除首尾空白）。
-// 注意：元素本身含逗号的 string slice 无法与逗号形态区分（本仓 Encode 会
-// 转义、ParseQuery 又还原成 ","），该形态请改用 json codec。
+// slice 编码为重复键（k=v1&k=v2）；解码接受重复键与逗号分隔
+// （k=a,b,c → [a b c]，#110）。元素值按原样保真：#433 起仅「单值逗号分隔」
+// 的人写形态对切分后的段做 TrimSpace，重复键/单值形态逐元素原样解码（与
+// 标量字段一致，Marshal→Unmarshal 往返不静默剥除首尾空白）。
+//
+// 逗号切分口径（#451）：切分决策在 URL 解码**之前**、按原始 query 文本做——
+// 仅当该键在原始 query 中恰有一个参数对且原始值含**字面** ',' 时才切分
+// （切分后的段各自 URL 解码 + TrimSpace）；'%2C' 编码的逗号只作数据、不触发
+// 切分，多值（重复键）形态一律不切分（Marshal 产出即逐键一个值）。因此
+// 「元素本身含逗号的 slice」Marshal→Unmarshal 自家往返无损（Encode 把元素内
+// 逗号转义为 %2C，解码端按数据还原）。
 type FormCodec struct{}
 
 func (FormCodec) Name() string        { return "form" }
@@ -41,7 +45,7 @@ func (FormCodec) Unmarshal(data []byte, v any) error {
 	if err != nil {
 		return pkgerrors.Wrapf(err, "form: parse query")
 	}
-	return decodeForm(vals, v)
+	return decodeForm(vals, parseCommaFormSlices(string(data)), v)
 }
 
 func init() {
@@ -99,7 +103,69 @@ func encodeForm(v any) (url.Values, error) {
 	return vals, nil
 }
 
-func decodeForm(vals url.Values, v any) error {
+// parseCommaFormSlices 从原始 query 文本识别「人写单值逗号分隔」形态的键
+// （#451）：键在原始 query 中恰出现一个参数对且原始值（解码前）含字面 ','
+// 才命中；返回 key → 按字面 ',' 切分、逐段 URL 解码并 TrimSpace 后的元素。
+// '%2C' 编码的逗号不触发切分（作为数据保真）；重复键（多值）形态一律不切分。
+// 仅在 url.ParseQuery 已成功之后调用（转义非法形态已在上游报错）。
+func parseCommaFormSlices(rawQuery string) map[string][]string {
+	if !strings.Contains(rawQuery, ",") {
+		return nil
+	}
+	type pairInfo struct {
+		count int
+		raw   string
+	}
+	infos := make(map[string]*pairInfo)
+	for _, pair := range strings.Split(rawQuery, "&") {
+		if pair == "" {
+			continue
+		}
+		rawKey, rawVal, hasValue := strings.Cut(pair, "=")
+		key, err := url.QueryUnescape(rawKey)
+		if err != nil {
+			continue
+		}
+		info := infos[key]
+		if info == nil {
+			info = &pairInfo{}
+			infos[key] = info
+		}
+		info.count++
+		if hasValue {
+			info.raw = rawVal
+		} else {
+			info.raw = ""
+		}
+	}
+	var out map[string][]string
+	for key, info := range infos {
+		if info.count != 1 || !strings.Contains(info.raw, ",") {
+			continue
+		}
+		rawParts := strings.Split(info.raw, ",")
+		parts := make([]string, 0, len(rawParts))
+		valid := true
+		for _, rp := range rawParts {
+			dec, err := url.QueryUnescape(rp)
+			if err != nil {
+				valid = false
+				break
+			}
+			parts = append(parts, strings.TrimSpace(dec))
+		}
+		if !valid {
+			continue
+		}
+		if out == nil {
+			out = make(map[string][]string)
+		}
+		out[key] = parts
+	}
+	return out
+}
+
+func decodeForm(vals url.Values, commaSlices map[string][]string, v any) error {
 	rv := reflect.ValueOf(v)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return errors.New("form: Unmarshal target must be non-nil pointer")
@@ -124,7 +190,11 @@ func decodeForm(vals url.Values, v any) error {
 		}
 		fv := rv.Field(i)
 		if fv.Kind() == reflect.Slice {
-			if err := setSlice(fv, raws); err != nil {
+			elems := raws
+			if parts, ok := commaSlices[key]; ok {
+				elems = parts // 人写单值逗号形态（解码前判定，#451）
+			}
+			if err := setSlice(fv, elems); err != nil {
 				return pkgerrors.Wrapf(err, "form: field %s", f.Name)
 			}
 			continue
@@ -153,27 +223,11 @@ func formTagKey(f reflect.StructField) (key string, skip bool) {
 	return key, false
 }
 
-func setSlice(fv reflect.Value, raws []string) error {
-	// 逗号分隔形态（#110）：外部表单 API 常输出 k=a,b,c，逐值按 "," 切分
-	// 后再解码；与重复键形态并存（k=1,2&k=3 → [1 2 3]）。
-	// 修复前注释承诺「解码同样接受逗号分隔」但实现从不切分，逗号串被整体
-	// 塞进单个元素。
-	//
-	// TrimSpace 仅作用于「单值逗号分隔」的人写形态（len(raws)==1 且含 ","，
-	// #433）：重复键形态（本仓 Marshal 产出的 k=v1&k=v2 及单值不含逗号的
-	// k=v）逐元素原样保留——此前对每个元素无条件 TrimSpace，会把「 a 」
-	// 静默改成 "a"，与标量路径（setScalar 原样取值）不一致，且本仓
-	// Marshal→Unmarshal 自家往返有损（Encode 转义保真、Decode 主动改值）。
-	commaForm := len(raws) == 1 && strings.Contains(raws[0], ",")
-	var elems []string
-	for _, raw := range raws {
-		for _, part := range strings.Split(raw, ",") {
-			if commaForm {
-				part = strings.TrimSpace(part)
-			}
-			elems = append(elems, part)
-		}
-	}
+// setSlice 按已确定的元素列表逐元素解码进 slice：逗号切分与 TrimSpace 的
+// 决策已在 Unmarshal 入口按原始 query 文本完成（parseCommaFormSlices，
+// #451），此处不再对元素做任何按逗号的二次切分或修剪——重复键/单值形态
+// 逐元素原样（#433 往返保真）。
+func setSlice(fv reflect.Value, elems []string) error {
 	slice := reflect.MakeSlice(fv.Type(), len(elems), len(elems))
 	for i, raw := range elems {
 		if err := setScalar(slice.Index(i), raw); err != nil {
