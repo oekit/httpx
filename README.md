@@ -8,7 +8,7 @@
 ## 安装
 
 ```bash
-go get github.com/oekit/httpx@v0.20.2
+go get github.com/oekit/httpx@v0.21.0
 ```
 
 ## 这个仓库做什么
