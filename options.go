@@ -433,7 +433,7 @@ func (c *Client) SetTarget(target string) {
 // 同样不计失败（不调用 p.Fail）：否则 cancel 风暴仍可把健康依赖熔断。
 func WithCircuitBreaker(brk breaker.Breaker) ClientOption {
 	return func(c *Client) {
-		if brk == nil {
+		if isNilInterface(brk) {
 			c.setConstructErr(pkgerrors.Newf(
 				"httpx: WithCircuitBreaker: breaker 为 nil——熔断器实例必须由调用方以 breaker.NewBreaker/GetBreaker 构造后传入，nil 会让熔断中间件在首个请求即 panic；不需要熔断请勿调用本选项"))
 			return
@@ -713,7 +713,7 @@ func WithEndpoints(endpoints ...string) ClientOption {
 // 直接调用 NewNNSResolver 的场景由其自身的构造期 panic 兜底。
 func WithNNS(serviceName string, nnsClient NNSClient) ClientOption {
 	return func(c *Client) {
-		if nnsClient == nil {
+		if isNilInterface(nnsClient) {
 			c.setConstructErr(errors.New(
 				"httpx: WithNNS: nnsClient 为 nil——动态服务发现没有可用客户端，首个刷新即失败且刷新循环会静默死亡；请传入非 nil 的 NNSClient"))
 			return
@@ -781,7 +781,7 @@ func WithRefreshInterval(d time.Duration) ClientOption {
 // v0.4.0 起替代 WithBalance。
 func WithSelector(sel loadbalance.Selector) ClientOption {
 	return func(c *Client) {
-		if sel == nil {
+		if isNilInterface(sel) {
 			return
 		}
 		c.pendingSelector = sel
