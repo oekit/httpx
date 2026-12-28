@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +19,23 @@ import (
 )
 
 var httpLog = logx.Delegating("httpx")
+
+// isNilInterface 判断接口值是否为 nil（含 typed-nil）：接口恒等判定 v == nil
+// 只挡无类型 nil，(*MyImpl)(nil) 装箱进接口后恒为非 nil，守卫被绕过并在首次
+// 解引用点懒 panic（#452）。经 reflect 看动态值 Kind+IsNil（仓内 oekit/data、
+// oagentkit/llm#312 同款收口）。
+func isNilInterface(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
 
 // ServiceResolver 服务发现解析器接口。
 type ServiceResolver interface {
@@ -135,6 +153,16 @@ type EndpointManager struct {
 // 同口径），非法输入沿用该形态 fail-fast。确实只想静态使用 resolver 注入的
 // 初始节点集：传 nil resolver，或经 EndpointManager.SetNodes 手工维护快照。
 func NewEndpointManager(resolver ServiceResolver, selector loadbalance.Selector, refreshInterval time.Duration) *EndpointManager {
+	// typed-nil 归一为无类型 nil（#452）：接口恒等判定挡不住 (*T)(nil)——
+	// typed-nil resolver 会绕过 refreshInterval 校验并启动刷新循环（首刷
+	// panic 后循环静默死亡、首刷信号永不开），typed-nil selector 会在首次
+	// Pick 上裸 nil-deref。归一口径与无类型 nil 完全一致。
+	if isNilInterface(resolver) {
+		resolver = nil
+	}
+	if isNilInterface(selector) {
+		selector = nil
+	}
 	if resolver != nil && refreshInterval <= 0 {
 		panic(fmt.Sprintf(
 			"httpx: NewEndpointManager: resolver 非 nil 时 refreshInterval 必须为正，got %s——0/负值不会启动刷新循环，动态发现彻底停摆（连首次刷新都不发生）；静态面请传 nil resolver，动态面请传正值或经 WithRefreshInterval 配置",
@@ -220,9 +248,13 @@ func (m *EndpointManager) refreshLoop(ctx context.Context) {
 	}
 
 	// 立即刷新一次；出结果后广播首刷完成（成功/空/瞬时失败都算已有结论，
-	// 后续按节点快照状态返回 ErrNoAvailable/ErrNoInstances）。
-	m.refreshNodes(ctx)
-	m.markFirstRefreshDone()
+	// 后续按节点快照状态返回 ErrNoAvailable/ErrNoInstances）。defer 保证
+	// 首刷 panic 也广播完成（#452）：否则刷新循环被 GoSafe recover 后死亡，
+	// firstRefreshDone 永不关闭，Pick 退化成等满 ctx 的 deadline exceeded。
+	func() {
+		defer m.markFirstRefreshDone()
+		m.refreshNodes(ctx)
+	}()
 
 	for {
 		select {
@@ -467,7 +499,7 @@ type NNSResolver struct {
 // NewPriorityQueue、NewEndpointManager（selector 回退创建失败）。新调用方
 // 需要可判错形态时经 option 路径（WithNNS）使用。
 func NewNNSResolver(serviceName string, nnsClient NNSClient) *NNSResolver {
-	if nnsClient == nil {
+	if isNilInterface(nnsClient) {
 		panic("httpx: NewNNSResolver requires non-nil nnsClient")
 	}
 	return &NNSResolver{
