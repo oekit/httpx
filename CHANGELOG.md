@@ -1,3 +1,9 @@
+## [v0.21.0] — 2026-12-28
+
+- codec：FormCodec 逗号 slice 往返无损（仅单值原始形态切分，%2C 作数据）（#451）；构造期 nil 守卫补 typed-nil（NNSResolver/EndpointManager/WithCircuitBreaker/WithSelector/WithNNS）（#452）
+
+关联问题单：httpx#451、httpx#452。
+
 ## [v0.20.2] — 2026-12-28
 
 - fix: FormCodec 浮点按字段位宽解析；loadbalance P2C 迟到 done 不再复活离线节点 EWMA（#444 #446）
