@@ -135,15 +135,16 @@ func TestFormCodec_CommaSeparatedSliceDecode(t *testing.T) {
 		t.Fatalf("comma-separated decode = %v, want [a b c]", out.Tags)
 	}
 
-	// 重复键与逗号形态并存
-	var nums struct {
-		Nums []int `form:"nums"`
+	// 重复键（多值）形态一律不切分（#451 收窄 #110）：多值按元素原样，
+	// Marshal 产出本就是逐键一个值；元素内的逗号不再被劈开。
+	var mixed struct {
+		Tags []string `form:"tags"`
 	}
-	if err := c.Unmarshal([]byte("nums=1,2&nums=3"), &nums); err != nil {
+	if err := c.Unmarshal([]byte("tags=1,2&tags=3"), &mixed); err != nil {
 		t.Fatal(err)
 	}
-	if len(nums.Nums) != 3 || nums.Nums[0] != 1 || nums.Nums[1] != 2 || nums.Nums[2] != 3 {
-		t.Fatalf("mixed decode = %v, want [1 2 3]", nums.Nums)
+	if len(mixed.Tags) != 2 || mixed.Tags[0] != "1,2" || mixed.Tags[1] != "3" {
+		t.Fatalf("mixed decode = %v, want [1,2 3] (multi-value form never splits)", mixed.Tags)
 	}
 
 	// 切分后 TrimSpace
@@ -181,6 +182,64 @@ func TestFormCodec_CommaSeparatedSliceDecode(t *testing.T) {
 	}
 	if len(rt.Tags) != 2 || rt.Tags[0] != "x" || rt.Tags[1] != "y" {
 		t.Fatalf("round-trip broken: %v", rt.Tags)
+	}
+}
+
+// TestFormCodec_CommaInSliceElementRoundTrip 回归（#451）：元素值含逗号的
+// string slice 自家 Marshal→Unmarshal 往返无损——Encode 把元素内逗号转义为
+// %2C 表义数据，Decode 在 URL 解码前按原始 query 判定逗号形态（仅字面 ','
+// 的单值才切分，%2C 只作数据、重复键不切分）。修复前 %2C 经 ParseQuery 还原
+// 成 ',' 后再被无条件按逗号劈开（["b,c"] → ["b" "c"]）。
+func TestFormCodec_CommaInSliceElementRoundTrip(t *testing.T) {
+	c := GetCodec("form")
+	type payload struct {
+		Name string   `form:"name"`
+		Tags []string `form:"tags"`
+	}
+	cases := []struct {
+		name string
+		tags []string
+	}{
+		{"single-element-with-comma", []string{"b,c"}},
+		{"multiple-commas-in-element", []string{"a,b,c"}},
+		{"lone-comma-element", []string{","}},
+		{"whitespace-and-comma-element", []string{" a ", "b,c"}},
+		{"comma-plus-repeated-key", []string{"b,c", "d"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := payload{Name: "n", Tags: tc.tags}
+			wire, err := c.Marshal(&in)
+			if err != nil {
+				t.Fatalf("Marshal: %v", err)
+			}
+			var out payload
+			if err := c.Unmarshal(wire, &out); err != nil {
+				t.Fatalf("Unmarshal(%q): %v", wire, err)
+			}
+			if out.Name != in.Name {
+				t.Errorf("name = %q, want %q", out.Name, in.Name)
+			}
+			if len(out.Tags) != len(tc.tags) {
+				t.Fatalf("tags = %q, want %q (wire=%q)", out.Tags, tc.tags, wire)
+			}
+			for i := range tc.tags {
+				if out.Tags[i] != tc.tags[i] {
+					t.Errorf("tags[%d] = %q, want %q (all=%q, wire=%q)", i, out.Tags[i], tc.tags[i], out.Tags, wire)
+				}
+			}
+		})
+	}
+
+	// 人写单值逗号形态：字面 ',' 切分，切分后各段独立 URL 解码（%2C 是段内数据）
+	var human struct {
+		Tags []string `form:"tags"`
+	}
+	if err := c.Unmarshal([]byte("tags=a,b%2Cc"), &human); err != nil {
+		t.Fatal(err)
+	}
+	if len(human.Tags) != 2 || human.Tags[0] != "a" || human.Tags[1] != "b,c" {
+		t.Fatalf("human comma form = %q, want [a b,c] (literal ',' splits, %%2C stays data)", human.Tags)
 	}
 }
 
@@ -238,8 +297,9 @@ func TestFormCodec_SliceElementWhitespacePreserved(t *testing.T) {
 		{"repeated-key-whitespace-preserved", "tags=%20a%20&tags=%20b%20", []string{" a ", " b "}},
 		{"single-value-no-comma-preserved", "tags=%20code%20", []string{" code "}},
 		{"comma-form-human-trim", "tags=%20a%20,%20b", []string{"a", "b"}},
-		{"repeated-keys-with-comma-no-trim", "tags=%20a%20,%20b&tags=%20c%20", []string{" a ", " b", " c "}},
-		{"repeated-keys-still-split", "tags=1,2&tags=3", []string{"1", "2", "3"}},
+		// #451：重复键（多值）形态一律不切分，含逗号的元素原样保留。
+		{"repeated-keys-with-comma-no-split-no-trim", "tags=%20a%20,%20b&tags=%20c%20", []string{" a , b", " c "}},
+		{"repeated-keys-with-comma-not-split", "tags=1,2&tags=3", []string{"1,2", "3"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
