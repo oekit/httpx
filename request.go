@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	hertzerrors "github.com/cloudwego/hertz/pkg/common/errors"
 	"github.com/cloudwego/hertz/pkg/protocol"
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/httpx/codec"
@@ -74,6 +76,19 @@ func (c *Client) releasePriority(priority Priority) {
 // 让自适应选择器跳过 EWMA 采样）。错误本身仍原样返回调用方。
 func (c *Client) doWithLBDone(ctx context.Context, req *protocol.Request, resp *protocol.Response, lbDone loadbalance.DoneFunc, failVerb string) error {
 	err := c.doWithContext(ctx, req, resp)
+	if err == nil {
+		// #459：hertz 对 SSE（Content-Type: text/event-stream 且无
+		// Content-Length）与显式 ResponseBodyStream 走 BodyStream 分支，该
+		// 分支上 MaxResponseBodySize 超限不报错（hertz 只缓冲到上限后交给流
+		// 继续读），此后 resp.Body() 会把流全量读进内存、绕开上限——这里按
+		// 同一上限有界读尽。非流式响应由 hertz ReadRespBody 按上限截停。
+		err = c.drainRespBodyStream(resp)
+	}
+	if err != nil && errors.Is(err, hertzerrors.ErrBodyTooLarge) {
+		// hertz 的 ErrBodyTooLarge 统一映射为本仓哨兵（#459）：调用方只需
+		// errors.Is(err, ErrRespBodyTooLarge) 判定，不依赖 hertz 内部哨兵。
+		err = c.respBodyTooLargeErr()
+	}
 	if lbDone != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, ErrCircuitOpen) {
 			lbDone(ctx, loadbalance.DoneInfo{Err: nil, CallerFault: true})
@@ -84,6 +99,43 @@ func (c *Client) doWithLBDone(ctx context.Context, req *protocol.Request, resp *
 	if err != nil {
 		return errors.Wrapf(err, "%s: %s", c.service, failVerb)
 	}
+	return nil
+}
+
+// respBodyTooLargeErr 构造携带上限字节数的 [ErrRespBodyTooLarge] 包装错误
+// （#459）：errors.Is(err, ErrRespBodyTooLarge) 可判定。
+func (c *Client) respBodyTooLargeErr() error {
+	return fmt.Errorf("%w: %s: 响应体超过上限 %d 字节（WithMaxRespBodySize 调整上限，确需无界经 WithUnboundedRespBody 显式开启）",
+		ErrRespBodyTooLarge, c.service, c.maxRespBodySize)
+}
+
+// drainRespBodyStream 把流式响应体（resp.IsBodyStream()）按 maxRespBodySize
+// 有界读尽并回填为普通内存响应体（#459）；非流式响应是 hertz ReadRespBody
+// 已按同一上限截停（超限 ErrBodyTooLarge），此处 no-op。
+//
+// 无界档（maxRespBodySize <= 0，WithUnboundedRespBody 显式开启）走全量缓冲
+// 语义读尽流（resp.BodyE）。
+func (c *Client) drainRespBodyStream(resp *protocol.Response) error {
+	if resp == nil || !resp.IsBodyStream() {
+		return nil
+	}
+	max := c.maxRespBodySize
+	if max <= 0 {
+		if _, err := resp.BodyE(); err != nil {
+			return errors.Wrapf(err, "%s: read response body stream", c.service)
+		}
+		return nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.BodyStream(), int64(max)+1))
+	_ = resp.CloseBodyStream()
+	if err != nil {
+		return errors.Wrapf(err, "%s: read response body stream", c.service)
+	}
+	if len(raw) > max {
+		return c.respBodyTooLargeErr()
+	}
+	resp.Header.SetContentLength(len(raw))
+	resp.SetBody(raw)
 	return nil
 }
 

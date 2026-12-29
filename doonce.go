@@ -2,11 +2,56 @@ package httpx
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 
 	errors "github.com/oekit/pkg/errors"
 )
+
+// DoOnceOption 是 [DoOnce] 的配置函数类型（#459）。选项在发请求之前应用；
+// 非法值显式返回 error（不发请求、不静默放行）。
+type DoOnceOption func(*doOnceConfig) error
+
+type doOnceConfig struct {
+	maxBodySize int64 // >0 字节上限；0 = 显式无界（WithDoOnceUnboundedBody）
+}
+
+// defaultDoOnceConfig 是 DoOnce 的缺省配置：响应体上限与引擎层 Client /
+// pkg/httpjson 同口径（DefaultMaxRespBodySize = 64 MiB，#459）。
+func defaultDoOnceConfig() doOnceConfig {
+	return doOnceConfig{maxBodySize: DefaultMaxRespBodySize}
+}
+
+// WithDoOnceMaxBodySize 设置 [DoOnce] 的响应体字节上限（缺省
+// [DefaultMaxRespBodySize] = 64 MiB，与引擎层 Client / pkg/httpjson 同口径，
+// #459）。
+//
+// n <= 0 是非法值：DoOnce 在发请求前显式返回 error——无界不是数值 0 的隐式
+// 语义，确需无界经 [WithDoOnceUnboundedBody] 具名显式开启（与
+// WithMaxRespBodySize 同律）。
+//
+// 超限时 DoOnce 返回 (status, nil, err)，err 包装 [ErrRespBodyTooLarge]
+// （errors.Is 可判定），响应体不会被全量读入内存、响应体仍被关闭。
+func WithDoOnceMaxBodySize(n int64) DoOnceOption {
+	return func(cfg *doOnceConfig) error {
+		if n <= 0 {
+			return fmt.Errorf("httpx: WithDoOnceMaxBodySize: n must be > 0, got %d——缺省上限 %d 字节（64 MiB）；确需无界请用 WithDoOnceUnboundedBody 显式声明", n, DefaultMaxRespBodySize)
+		}
+		cfg.maxBodySize = n
+		return nil
+	}
+}
+
+// WithDoOnceUnboundedBody 显式关闭 [DoOnce] 的响应体字节上限（#459）：这是
+// 唯一的「无界档」，必须具名显式开启。开启后响应体退回全量无上限读入内存，
+// 仅用于确认响应体可控的自有可信上游。
+func WithDoOnceUnboundedBody() DoOnceOption {
+	return func(cfg *doOnceConfig) error {
+		cfg.maxBodySize = 0
+		return nil
+	}
+}
 
 // DoOnce 一次性低阶请求原语：发出请求 → 读尽响应体 → 返回
 // (status, body, err)（#91）。
@@ -26,11 +71,24 @@ import (
 //     err == nil 时有效（读 body 中途出错时 status 仍返回、body 为 nil）；
 //   - ctx 非 nil 时覆盖 req 自带的 context（req.WithContext）；总时长
 //     预算经 ctx 控制；
-//   - 响应体总是读尽并关闭（body Close 后返回），适合 JSON/文本等可控
-//     体量的响应；超大响应的流式消费不要经本原语缓冲。
-func DoOnce(ctx context.Context, hc *http.Client, req *http.Request) (status int, body []byte, err error) {
+//   - 响应体按字节上限有界读尽并关闭（body Close 后返回，#459）：缺省上限
+//     [DefaultMaxRespBodySize]（64 MiB），超限返回包装 [ErrRespBodyTooLarge]
+//     的错误（status 仍返回、body 为 nil、响应体已关闭），不会把超大响应
+//     全量读进内存——与引擎层 Client / pkg/httpjson 同口径；调整上限经
+//     WithDoOnceMaxBodySize，确需无界经 WithDoOnceUnboundedBody 显式声明；
+//   - 适合 JSON/文本等可控体量的响应；超大响应的流式消费不要经本原语缓冲。
+func DoOnce(ctx context.Context, hc *http.Client, req *http.Request, opts ...DoOnceOption) (status int, body []byte, err error) {
 	if req == nil {
 		return 0, nil, errors.New("httpx: DoOnce: nil request")
+	}
+	cfg := defaultDoOnceConfig()
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		if oerr := opt(&cfg); oerr != nil {
+			return 0, nil, oerr
+		}
 	}
 	if hc == nil {
 		hc = http.DefaultClient
@@ -49,9 +107,19 @@ func DoOnce(ctx context.Context, hc *http.Client, req *http.Request) (status int
 	defer resp.Body.Close()
 
 	status = resp.StatusCode
-	body, err = io.ReadAll(resp.Body)
+	var reader io.Reader = resp.Body
+	if cfg.maxBodySize > 0 {
+		// 多读 1 字节判超限：读到 max+1 即证明响应体超过上限，不把完整
+		// 超大响应体读进内存（#459）。
+		reader = io.LimitReader(resp.Body, cfg.maxBodySize+1)
+	}
+	body, err = io.ReadAll(reader)
 	if err != nil {
 		return status, nil, errors.Wrapf(err, "httpx: DoOnce: read response body (status %d)", status)
+	}
+	if cfg.maxBodySize > 0 && int64(len(body)) > cfg.maxBodySize {
+		return status, nil, fmt.Errorf("%w: httpx: DoOnce: 响应体超过上限 %d 字节（status %d；WithDoOnceMaxBodySize 调整上限，确需无界经 WithDoOnceUnboundedBody 显式开启）",
+			ErrRespBodyTooLarge, cfg.maxBodySize, status)
 	}
 	return status, body, nil
 }

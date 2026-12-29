@@ -31,7 +31,9 @@ import (
 //   - 目标寻址完全随 Client：WithEndpoints/WithNNS 服务模式忽略 http.Request
 //     的 host（仅 path?query 生效）；WithBaseURL 直连模式同样以 baseURL 为准；
 //   - 请求体全量缓冲（重试回放与熔断统计的前提）；响应体全量缓冲后返回——
-//     桥接面向低 QPS 控制面调用，不适合大文件流式场景；
+//     桥接面向低 QPS 控制面调用，不适合大文件流式场景；响应体受引擎层字节
+//     上限约束（缺省 64 MiB，#459，超限返回包装 ErrRespBodyTooLarge 的错误），
+//     调整上限经 WithMaxRespBodySize / WithUnboundedRespBody；
 //   - 请求体由本 Transport 关闭——标准 RoundTripper 契约「must always close
 //     the body, including on errors」（#186）：限流拒绝等错误路径同样关闭，
 //     调用方按契约无需自行关闭（标准库 send() 在错误返回时不兜底）；
