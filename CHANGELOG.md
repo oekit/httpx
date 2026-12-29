@@ -1,3 +1,9 @@
+## [v0.21.1] — 2026-12-29
+
+- 引擎层 Client/DoOnce 读响应体加缺省 64 MiB 字节上限，超限返回 ErrRespBodyTooLarge（行为收紧：此前 >64 MiB 的引擎层响应可成功）；提供 WithMaxRespBodySize / WithUnboundedRespBody 等选项（#459）
+
+关联问题单：httpx#459。
+
 ## [v0.21.0] — 2026-12-28
 
 - codec：FormCodec 逗号 slice 往返无损（仅单值原始形态切分，%2C 作数据）（#451）；构造期 nil 守卫补 typed-nil（NNSResolver/EndpointManager/WithCircuitBreaker/WithSelector/WithNNS）（#452）
