@@ -127,9 +127,12 @@ func (c *Client) drainRespBodyStream(resp *protocol.Response) error {
 		return nil
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.BodyStream(), int64(max)+1))
-	_ = resp.CloseBodyStream()
+	cerr := resp.CloseBodyStream()
 	if err != nil {
 		return errors.Wrapf(err, "%s: read response body stream", c.service)
+	}
+	if cerr != nil {
+		return errors.Wrapf(cerr, "%s: close response body stream", c.service)
 	}
 	if len(raw) > max {
 		return c.respBodyTooLargeErr()
