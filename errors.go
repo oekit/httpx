@@ -32,6 +32,13 @@ var (
 	// 的降级/告警分流，按 loadbalance.ErrNoAvailable 做「本节点不可用」的
 	// 通用分流（既有分流逻辑零改动）。
 	ErrNoInstances = errors.New("no available instances")
+
+	// ErrRespBodyTooLarge 表示响应体超过字节上限（#459）：引擎层 Client 缺省
+	// 上限 [DefaultMaxRespBodySize]（64 MiB，可经 WithMaxRespBodySize 调整，
+	// 无界必须经 WithUnboundedRespBody 具名显式开启）；低阶原语 DoOnce 同口径
+	// （缺省同一上限，可经 WithDoOnceMaxBodySize / WithDoOnceUnboundedBody 调整）。
+	// 超限时请求以本哨兵收尾（errors.Is 可判定），超大响应体不会被全量读进内存。
+	ErrRespBodyTooLarge = errors.New("response body too large")
 )
 
 // ServiceError 表示 HTTP 服务调用返回的业务错误。

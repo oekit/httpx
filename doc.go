@@ -17,6 +17,9 @@
 //   - WithSafeDial：出站 SSRF 防护一步启用（判定单源 pkg/urlguard）；
 //     WithDialFunc/WithHertzOption 为拨号层拦截与 Hertz 原生选项的通用逃生舱
 //   - WithStream：流式响应预设（关读超时、保留拨号超时）
+//   - 响应体字节上限：缺省 64 MiB（与 pkg/httpjson 同口径），超限返回
+//     可判定的 ErrRespBodyTooLarge；WithMaxRespBodySize 调上限、
+//     WithUnboundedRespBody 显式无界；DoOnce 同口径（DoOnceOption）
 //   - DoOnce：client 可注入的低阶一次性请求原语（构造→发出→读尽→返回
 //     status/body；无重试/熔断，弹性语义单点在引擎层）
 //

@@ -47,6 +47,7 @@ type Client struct {
 	hasBreaker             bool         // WithCircuitBreaker 是否装配（熔断 gauge 初始化用）
 	staticEndpoints        bool         // WithEndpoints 是否装配过（与动态 resolver 互斥判定，#89）
 	dialMode               dialMode     // 拨号装配来源（WithDialFunc/WithSafeDial 互斥判定，#276）
+	maxRespBodySize        int          // 响应体字节上限（#459）：0 = 未显式设置（NewClient 补缺省 DefaultMaxRespBodySize）；-1 = WithUnboundedRespBody 显式无界；>0 = WithMaxRespBodySize 显式上限
 	constructErr           error        // 构造期配置冲突（首个生效），NewClient 汇总返回（#83）
 	closeOnce              sync.Once    // Close 防重入（仓规「Close + sync.Once」守卫落在组件自身方法体）
 }
@@ -128,14 +129,24 @@ func NewClient(service string, opts ...ClientOption) (*Client, error) {
 		return nil, c.constructErr
 	}
 
+	// 响应体字节上限缺省（#459）：与 httpjson 的 maxBody 同口径 64 MiB。
+	// 未显式设置（0）时补缺省；WithUnboundedRespBody 置 -1、WithMaxRespBodySize
+	// 置正值，两者都同时把对应 hertz 配置项追加进 c.hzOpts（末位覆盖缺省）。
+	if c.maxRespBodySize == 0 {
+		c.maxRespBodySize = DefaultMaxRespBodySize
+	}
+
 	// 缺省三超时对称（#400）：拨号/读 30s 之上补写超时 30s——hertz 的
 	// WriteTimeout 零值语义 = 不限，慢接收端下写操作此前可无限期挂住
 	// （读有硬顶、写没有的超时面不对称）。缺省段在前、调用方 hzOpts 在后，
 	// WithWriteTimeout/WithHertzOption 显式值按 hertz 末位生效覆盖缺省。
+	// 响应体上限同上：缺省 64 MiB 在前，WithMaxRespBodySize /
+	// WithUnboundedRespBody / WithHertzOption 的显式值在后按序覆盖。
 	hzOpts := append([]config.ClientOption{
 		client.WithDialTimeout(30 * time.Second),
 		client.WithClientReadTimeout(30 * time.Second),
 		client.WithWriteTimeout(30 * time.Second),
+		clientWithMaxRespBodySize(DefaultMaxRespBodySize),
 	}, c.hzOpts...)
 	// 拨号器**末位兜底**装配（#74）：hertz 的 client.WithTLSConfig 会无条件
 	// 覆盖 o.Dialer = standard.NewDialer()——WithTLSSkipVerify 之类的 TLS 选项

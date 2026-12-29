@@ -14,6 +14,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/client"
 	hertzretry "github.com/cloudwego/hertz/pkg/app/client/retry"
 	"github.com/cloudwego/hertz/pkg/common/config"
+	hertzerrors "github.com/cloudwego/hertz/pkg/common/errors"
 	"github.com/cloudwego/hertz/pkg/network"
 	"github.com/cloudwego/hertz/pkg/network/dialer"
 	"github.com/cloudwego/hertz/pkg/network/standard"
@@ -114,6 +115,69 @@ func WithWriteTimeout(d time.Duration) ClientOption {
 		}
 		c.hzOpts = append(c.hzOpts, client.WithWriteTimeout(d))
 	}
+}
+
+// DefaultMaxRespBodySize 是响应体字节上限的缺省值（64 MiB，#459）：
+// 与同生态 pkg/httpjson 的缺省 maxBody 对齐。引擎层 Client 的响应体是全量
+// 缓冲语义（GetJSON/DoRaw/DoDetail/Upload*/桥接层 RoundTrip），被劫持/恶意
+// 上游返回超大响应时此前没有任何字节上限、进程内存会被打到与响应体等量级
+// （DoRaw 路径内部多次拷贝实际放大约 6x）；本缺省使此类响应在超限时以
+// [ErrRespBodyTooLarge] 中止，不再继续读入内存。DoOnce 共用同一缺省值。
+const DefaultMaxRespBodySize = 64 << 20 // 64 MiB
+
+// WithMaxRespBodySize 设置引擎层响应体字节上限（#459）：缺省
+// [DefaultMaxRespBodySize]（64 MiB）。对所有经 Client 的请求路径生效：
+// GetJSON/PostJSON/DoRaw/DoDetail/Upload*/DoCodec 与桥接层
+// NewRoundTripper/StdClient（共用 exec/doWithLBDone 骨架）。
+//
+// 语义与边界：
+//   - 超限时请求以包装 [ErrRespBodyTooLarge] 的错误收尾（errors.Is 可判定），
+//     响应体不会被全量读入内存；非 2xx 响应的错误体摘要同样受此上限约束；
+//   - 固定 Content-Length、chunked（无 Content-Length）、identity 三种响应体
+//     形态统一判限；hertz 对 SSE（Content-Type: text/event-stream 且无
+//     Content-Length）走 BodyStream 分支，本层再按同一上限有界读尽，不留
+//     「改一个 Content-Type 即绕过上限」的缺口；
+//   - 默认重试条件（WithRetryConfig）不重试超限：同一上游同一上限重试只会
+//     再撞限，与 hertz http1 客户端「ErrBodyTooLarge 不重试」同口径；
+//   - n <= 0 是构造期非法值（#169 口径）：NewClient 显式报错，不静默放行——
+//     无界不是数值 0 的隐式语义，确需无界经 [WithUnboundedRespBody] 具名
+//     显式开启；
+//   - 与 [WithUnboundedRespBody] 按 option 顺序后者覆盖（都写入同一 hertz
+//     配置项）；流式超大响应（如 legitimately 超过 64 MiB 的下载）经
+//     WithMaxRespBodySize 调大或 WithUnboundedRespBody 显式放开。
+func WithMaxRespBodySize(n int) ClientOption {
+	return func(c *Client) {
+		if n <= 0 {
+			c.setConstructErr(pkgerrors.Newf(
+				"httpx: WithMaxRespBodySize: n must be > 0, got %d——缺省上限 %d 字节（64 MiB）；确需无界请用 WithUnboundedRespBody 显式声明", n, DefaultMaxRespBodySize))
+			return
+		}
+		c.maxRespBodySize = n
+		c.hzOpts = append(c.hzOpts, clientWithMaxRespBodySize(n))
+	}
+}
+
+// WithUnboundedRespBody 显式关闭引擎层响应体字节上限（#459）：这是唯一的
+// 「无界档」，必须具名显式开启（缺省上限 [DefaultMaxRespBodySize] 64 MiB）。
+//
+// 仅用于确认响应体可控（自有可信上游、大文件下载经流式预设等）的调用方；
+// 开启后超大响应会被全量读入内存，退回到无上限行为。与
+// [WithMaxRespBodySize] 按 option 顺序后者覆盖。
+func WithUnboundedRespBody() ClientOption {
+	return func(c *Client) {
+		c.maxRespBodySize = -1
+		c.hzOpts = append(c.hzOpts, clientWithMaxRespBodySize(0))
+	}
+}
+
+// clientWithMaxRespBodySize 透传 hertz 的 MaxResponseBodySize：>0 时 http1
+// 客户端 ReadRespBody/ReadRespBodyStream 超限返回 errs.ErrBodyTooLarge，
+// 0 表示不限（hertz v0.10.6 未导出对应的 client.WithXxx 语义化选项，此处
+// 自行装配 config.ClientOption，走 hertz 公开字段而非内部实现）。
+func clientWithMaxRespBodySize(n int) config.ClientOption {
+	return config.ClientOption{F: func(o *config.ClientOptions) {
+		o.MaxResponseBodySize = n
+	}}
 }
 
 // WithBearerToken 为所有请求设置 Bearer Token 认证。
@@ -269,6 +333,10 @@ func WithCookieJar(jar http.CookieJar) ClientOption {
 //   - 引擎层 Client 的响应体是全量缓冲语义（GetJSON/DoRaw 返回时 body
 //     已读尽）；真正的逐块消费经 net/http 桥接（StdClient + 本预设），
 //     或直接用注入低阶 client 的 DoOnce。
+//   - 本预设只关读超时，不放开响应体字节上限（缺省
+//     [DefaultMaxRespBodySize] 64 MiB，#459）：流式大响应超限时同样以
+//     [ErrRespBodyTooLarge] 收尾，确认体量可控的调用方经
+//     WithMaxRespBodySize 调大或 WithUnboundedRespBody 显式放开。
 func WithStream() ClientOption {
 	return func(c *Client) {
 		c.hzOpts = append(c.hzOpts, client.WithClientReadTimeout(0))
@@ -642,6 +710,11 @@ func defaultRetryIf(req *protocol.Request, resp *protocol.Response, err error) b
 		return false
 	}
 	if err != nil {
+		// #459：响应体超限是确定性终态（同一上游同一上限重试只会再撞限、
+		// 空烧重试预算），与 hertz http1 客户端 ErrBodyTooLarge 不重试同口径。
+		if errors.Is(err, hertzerrors.ErrBodyTooLarge) {
+			return false
+		}
 		return retryhttpx.IsTransportRetryable(err)
 	}
 	return resp != nil && retryhttpx.Retryable(resp.StatusCode())
