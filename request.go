@@ -124,7 +124,10 @@ func (c *Client) forceCloseBodyStream(stream io.Reader) {
 	if fc, ok := stream.(bodyStreamForceCloser); ok {
 		// 断连目的是唤醒阻塞 Read；连接已关闭/不可用属正常路径，主错误按
 		// ctx 取消/超限优先级在 finishDrainStream 返回。
-		_ = fc.ForceClose()
+		if err := fc.ForceClose(); err != nil {
+			// 断连错误无可采取动作：主错误按 finishDrainStream 的 ctx/超限优先级返回。
+			return
+		}
 	}
 }
 
