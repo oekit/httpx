@@ -441,7 +441,9 @@ func WithTracePropagation() ClientOption {
 // 缺省形态下请求指标与弹性指标都能被平台抓到。修复前 nil 回退
 // prom.DefaultRegisterer——平台端点只 gather metrics.Registry，指标注册成功
 // 却抓不到，可观测性静默丢失。确需进 prom 默认全局 registry 的调用方显式传
-// prom.DefaultRegisterer。namespace 为空时前缀 http_client。
+// prom.DefaultRegisterer。nil 判定含 typed-nil（(*prom.Registry)(nil) 与
+// 无类型 nil 同判回退，#466），不再在注册点以裸 runtime panic 失败。
+// namespace 为空时前缀 http_client。
 func WithMetrics(registry prom.Registerer, namespace string) ClientOption {
 	return func(c *Client) {
 		c.metrics = newClientMetrics(registry, namespace)
