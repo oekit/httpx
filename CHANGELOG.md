@@ -1,3 +1,9 @@
+## [v0.21.2] — 2026-12-30
+
+- 流式响应排水阶段受 ctx 取消/截止约束；WithMetrics prom.Registerer 守卫收口 typed-nil（#465 #466）
+
+关联问题单：httpx#465、httpx#466。
+
 ## [v0.21.1] — 2026-12-29
 
 - 引擎层 Client/DoOnce 读响应体加缺省 64 MiB 字节上限，超限返回 ErrRespBodyTooLarge（行为收紧：此前 >64 MiB 的引擎层响应可成功）；提供 WithMaxRespBodySize / WithUnboundedRespBody 等选项（#459）
