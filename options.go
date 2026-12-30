@@ -136,7 +136,11 @@ const DefaultMaxRespBodySize = 64 << 20 // 64 MiB
 //   - 固定 Content-Length、chunked（无 Content-Length）、identity 三种响应体
 //     形态统一判限；hertz 对 SSE（Content-Type: text/event-stream 且无
 //     Content-Length）走 BodyStream 分支，本层再按同一上限有界读尽，不留
-//     「改一个 Content-Type 即绕过上限」的缺口；
+//     「改一个 Content-Type 即绕过上限」的缺口；流式响应体排水阶段受
+//     调用方 ctx 取消/截止约束（#465），超限先断连再返回
+//     [ErrRespBodyTooLarge]，不做对无限流无界的优雅跳余；引擎层
+//     DoRaw/DoJSON 是全量缓冲语义，长驻 SSE 端点应在 ctx 预算内使用或
+//     改经 net/http 桥接逐块消费；
 //   - 默认重试条件（WithRetryConfig）不重试超限：同一上游同一上限重试只会
 //     再撞限，与 hertz http1 客户端「ErrBodyTooLarge 不重试」同口径；
 //   - n <= 0 是构造期非法值（#169 口径）：NewClient 显式报错，不静默放行——
@@ -329,7 +333,8 @@ func WithCookieJar(jar http.CookieJar) ClientOption {
 //     「预算拨号 + 不限读」写 WithTimeout(d), WithStream()；
 //     「都不限」只写 WithStream()；
 //   - 流的总时长预算由调用方经 ctx 控制（context.WithTimeout），引擎层
-//     不替流式请求做整段超时；
+//     不替流式请求做整段超时；ctx 取消/截止对响应体排水阶段同样生效，
+//     即时以 ctx.Err() 返回并断开底层连接（#465）；
 //   - 引擎层 Client 的响应体是全量缓冲语义（GetJSON/DoRaw 返回时 body
 //     已读尽）；真正的逐块消费经 net/http 桥接（StdClient + 本预设），
 //     或直接用注入低阶 client 的 DoOnce。

@@ -82,7 +82,8 @@ func (c *Client) doWithLBDone(ctx context.Context, req *protocol.Request, resp *
 		// 分支上 MaxResponseBodySize 超限不报错（hertz 只缓冲到上限后交给流
 		// 继续读），此后 resp.Body() 会把流全量读进内存、绕开上限——这里按
 		// 同一上限有界读尽。非流式响应由 hertz ReadRespBody 按上限截停。
-		err = c.drainRespBodyStream(resp)
+		// #465：排水阶段同样受 ctx 取消/截止与上限约束（取消/超限即断连）。
+		err = c.drainRespBodyStream(ctx, resp)
 	}
 	if err != nil && errors.Is(err, hertzerrors.ErrBodyTooLarge) {
 		// hertz 的 ErrBodyTooLarge 统一映射为本仓哨兵（#459）：调用方只需
@@ -109,36 +110,147 @@ func (c *Client) respBodyTooLargeErr() error {
 		ErrRespBodyTooLarge, c.service, c.maxRespBodySize)
 }
 
+// bodyStreamForceCloser 是 hertz 流式响应体（clientRespStream）的立即断连
+// 能力：ForceClose 关闭底层连接并让阻塞中的 Read 立刻返回。与之相对的
+// io.Closer/CloseBodyStream 走 ReleaseBodyStream → skipRest 优雅跳余，对
+// 无限 chunked/永不关闭的服务端无界（#465）。
+type bodyStreamForceCloser interface {
+	ForceClose() error
+}
+
+// forceCloseBodyStream 立即断开流式响应的底层连接（幂等）。非 hertz 流
+// （无 ForceClose 方法）为 no-op，关闭仍由 CloseBodyStream 兜底。
+func (c *Client) forceCloseBodyStream(stream io.Reader) {
+	if fc, ok := stream.(bodyStreamForceCloser); ok {
+		// 断连目的是唤醒阻塞 Read；连接已关闭/不可用属正常路径，主错误按
+		// ctx 取消/超限优先级在 finishDrainStream 返回。
+		_ = fc.ForceClose()
+	}
+}
+
+// ctxReader 在每次 Read 前检查 ctx：读循环即使数据持续到达（trickle SSE）
+// 也能在取消/截止后立刻退出（#465）。
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (cr ctxReader) Read(p []byte) (int, error) {
+	if err := cr.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return cr.r.Read(p)
+}
+
+// streamDrainOutcome 是一次流式响应体排水的原始结果（关闭与错误归一在
+// finishDrainStream 统一处理）。
+type streamDrainOutcome struct {
+	raw      []byte
+	readErr  error
+	overflow bool
+}
+
+// readStreamBody 按上限（maxRespBodySize <= 0 为无界档）读尽流并经
+// ctxReader 让取消/截止在读循环内即时生效。
+func (c *Client) readStreamBody(ctx context.Context, stream io.Reader) streamDrainOutcome {
+	r := ctxReader{ctx: ctx, r: stream}
+	max := c.maxRespBodySize
+	if max <= 0 {
+		raw, err := io.ReadAll(r)
+		if err != nil {
+			return streamDrainOutcome{readErr: err}
+		}
+		return streamDrainOutcome{raw: raw}
+	}
+	raw, err := io.ReadAll(io.LimitReader(r, int64(max)+1))
+	if err != nil {
+		return streamDrainOutcome{readErr: err}
+	}
+	if len(raw) > max {
+		return streamDrainOutcome{overflow: true}
+	}
+	return streamDrainOutcome{raw: raw}
+}
+
 // drainRespBodyStream 把流式响应体（resp.IsBodyStream()）按 maxRespBodySize
 // 有界读尽并回填为普通内存响应体（#459）；非流式响应是 hertz ReadRespBody
 // 已按同一上限截停（超限 ErrBodyTooLarge），此处 no-op。
 //
-// 无界档（maxRespBodySize <= 0，WithUnboundedRespBody 显式开启）走全量缓冲
-// 语义读尽流（resp.BodyE）。
-func (c *Client) drainRespBodyStream(resp *protocol.Response) error {
+// #465：排水阶段同样受 ctx 取消/截止约束——可取消 ctx 下读循环经 ctxReader
+// 逐步检查，阻塞 Read 由 ForceClose 断连唤醒；超限时不走优雅跳余（skipRest
+// 对无限 chunked 流无界），直接断连并返回 ErrRespBodyTooLarge。
+func (c *Client) drainRespBodyStream(ctx context.Context, resp *protocol.Response) error {
 	if resp == nil || !resp.IsBodyStream() {
 		return nil
 	}
-	max := c.maxRespBodySize
-	if max <= 0 {
-		if _, err := resp.BodyE(); err != nil {
-			return errors.Wrapf(err, "%s: read response body stream", c.service)
-		}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	stream := resp.BodyStream()
+	if ctx.Done() == nil {
+		return c.finishDrainStream(ctx, resp, stream, c.readStreamBody(ctx, stream), false)
+	}
+	var out streamDrainOutcome
+	done := make(chan error, 1)
+	async.GoSafeWithErrChannel(done, func() error {
+		out = c.readStreamBody(ctx, stream)
 		return nil
+	})
+	select {
+	case err := <-done:
+		if err != nil {
+			// GoSafe 把读 goroutine 的 panic 收编为 PanicError：显式上抛。
+			cerr := resp.CloseBodyStream()
+			if cerr != nil {
+				return errors.Wrapf(err, "%s: drain response body stream: close: %v", c.service, cerr)
+			}
+			return errors.Wrapf(err, "%s: drain response body stream", c.service)
+		}
+		return c.finishDrainStream(ctx, resp, stream, out, false)
+	case <-ctx.Done():
+		// 读仍阻塞（或即将退出）：先断连唤醒 Read，再等读 goroutine 收尾，
+		// 最后由本路径独占 CloseBodyStream（避免与 Read 并发，hertz 契约）。
+		c.forceCloseBodyStream(stream)
+		<-done
+		return c.finishDrainStream(ctx, resp, stream, out, true)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.BodyStream(), int64(max)+1))
+}
+
+// finishDrainStream 统一处理排水后的关闭与错误优先级（#465）：
+//   - ctx 取消/截止、超限：先 ForceClose 断连再 CloseBodyStream——否则优雅
+//     跳余（skipRest）对无限 chunked 流无界，ErrRespBodyTooLarge/ctx 错误
+//     会被无限推迟；
+//   - 错误优先级：ctx 取消/截止 > ErrRespBodyTooLarge > 读错误 > 关闭错误；
+//   - 成功后回填普通内存响应体（#459 语义不变）。
+func (c *Client) finishDrainStream(ctx context.Context, resp *protocol.Response, stream io.Reader, out streamDrainOutcome, canceled bool) error {
+	ctxErr := ctx.Err()
+	abortedByCtx := canceled || (out.readErr != nil && ctxErr != nil)
+	if abortedByCtx || out.overflow {
+		// ForceClose 幂等：ctx.Done 分支已调用过一次，这里重复调用无副作用。
+		c.forceCloseBodyStream(stream)
+	}
 	cerr := resp.CloseBodyStream()
-	if err != nil {
-		return errors.Wrapf(err, "%s: read response body stream", c.service)
-	}
-	if cerr != nil {
+	switch {
+	case abortedByCtx:
+		if ctxErr == nil {
+			ctxErr = context.Canceled
+		}
+		if cerr != nil {
+			return fmt.Errorf("%w（%s: close response body stream: %v）", ctxErr, c.service, cerr)
+		}
+		return ctxErr
+	case out.overflow:
+		if cerr != nil {
+			return errors.Wrapf(c.respBodyTooLargeErr(), "%s: close response body stream: %v", c.service, cerr)
+		}
+		return c.respBodyTooLargeErr()
+	case out.readErr != nil:
+		return errors.Wrapf(out.readErr, "%s: read response body stream", c.service)
+	case cerr != nil:
 		return errors.Wrapf(cerr, "%s: close response body stream", c.service)
 	}
-	if len(raw) > max {
-		return c.respBodyTooLargeErr()
-	}
-	resp.Header.SetContentLength(len(raw))
-	resp.SetBody(raw)
+	resp.Header.SetContentLength(len(out.raw))
+	resp.SetBody(out.raw)
 	return nil
 }
 
