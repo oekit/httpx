@@ -75,7 +75,10 @@ type clientMetrics struct {
 // 注册目标三处统一；确需进 prom 默认全局 registry 的调用方显式传
 // prom.DefaultRegisterer。
 func newClientMetrics(reg prom.Registerer, namespace string) *clientMetrics {
-	if reg == nil {
+	// 接口恒等判定只挡无类型 nil：(*prom.Registry)(nil) 装箱进 prom.Registerer
+	// 后 != nil，此前绕过 #181 回退语义并在注册点以裸 runtime panic 收场
+	// （#452 typed-nil 同族残余，#466）。统一走 isNilInterface 单源判定。
+	if isNilInterface(reg) {
 		reg = metrics.Registry
 	}
 	if namespace == "" {
