@@ -84,7 +84,10 @@
 // 非全生命周期总预算）；仅调读/拨号单项经 WithHertzOption
 // (client.WithClientReadTimeout / WithDialTimeout)；写超时经一等入口
 // WithWriteTimeout(d)（#400，缺省 30s 与拨号/读对称）。流式的总时长预算由
-// 调用方经 ctx 控制。
+// 调用方经 ctx 控制（取消/截止对 SSE 等流式响应的排水阶段同样生效，#465）。
+// 注意引擎层 DoRaw/DoJSON 是全量缓冲语义，不适用于长驻 SSE 端点——它会
+// 持续排水直到流收尾、响应体超限或 ctx 到期；逐块消费经 net/http 桥接
+// （StdClient + WithStream）。
 //
 // # 出站 SSRF 防护
 //
