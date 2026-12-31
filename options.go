@@ -753,6 +753,17 @@ func idempotentForRetry(req *protocol.Request) bool {
 // 只对特定方法/状态码;更宽松:放开非幂等请求的重放)。
 // 不调 WithRetryIfFunc 时,WithRetryConfig 注入默认条件。
 //
+// **本 option 只提供「重试条件」，不提供「尝试次数」**（#476）：单独使用
+// 不会开启重试——hertz 侧最大尝试次数仍为 1，谓词一次都不会被调用（与
+// 「重试条件不满足」不可区分，静默无重试）。要真正发生重试必须另行搭配：
+//
+//   - WithRetryConfig(maxAttempts, ...)：尝试次数 + 退避等待（推荐）；
+//   - WithHertzOption(client.WithRetryConfig(hertzretry.WithMaxAttemptTimes(n)))：
+//     逃生舱，由 hertz 侧执行重试与退避。
+//
+// 未搭配上述任一项时，NewClient 在构造期记一条 WARN 点名「谓词不会被调用，
+// 需配 WithRetryConfig」（#476）；构造仍成功（不改变既有调用的返回语义）。
+//
 // **显式谓词永远赢，与 option 顺序无关**（#41）：即便本 option 写在
 // WithRetryConfig 之前也不会被默认谓词覆盖 ⇒ 不会再出现「以为收窄了重试、
 // 实际 POST 仍被重放」这种静默失效。

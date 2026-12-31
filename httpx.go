@@ -162,6 +162,17 @@ func NewClient(service string, opts ...ClientOption) (*Client, error) {
 	}
 	c.client = hc
 
+	// #476：WithRetryIfFunc 只提供重试条件、不提供尝试次数——单独使用
+	// （未配 WithRetryConfig，也未经 WithHertzOption 注入 hertz retry.Config）
+	// 时 hertz 侧最大尝试次数为 1，谓词一次都不会被调用、重试静默不发生。
+	// 构造期一次性点名告警（不改变构造成功/失败的既有语义）。
+	if c.retryIf != nil && c.retryPolicy == nil && !hertzRetryEnabled(hc) {
+		httpLog.Warn("httpx: WithRetryIfFunc 单独使用不会发生重试——"+
+			"未安装 hertz 重试配置（最大尝试次数为 1），谓词不会被调用；"+
+			"请搭配 WithRetryConfig(maxAttempts, ...) 或 WithHertzOption(client.WithRetryConfig(...))",
+			"service", c.service)
+	}
+
 	if c.metrics != nil {
 		c.setupMetricsMiddleware()
 	}
@@ -251,6 +262,17 @@ func MustNewClient(service string, opts ...ClientOption) *Client {
 		panic(err)
 	}
 	return c
+}
+
+// hertzRetryEnabled 判定已建好的 hertz 客户端是否真的会进入重试循环：
+// 其 RetryConfig 非 nil 且 MaxAttemptTimes > 1（hertz 缺省 1 次，即不重试；
+// 来源可是 WithRetryConfig 或 WithHertzOption 逃生舱，#476）。
+func hertzRetryEnabled(hc *client.Client) bool {
+	if hc == nil {
+		return false
+	}
+	opts := hc.GetOptions()
+	return opts != nil && opts.RetryConfig != nil && opts.RetryConfig.MaxAttemptTimes > 1
 }
 
 // setConstructErr 记录构造期配置冲突（首个错误生效，#83）：ClientOption
