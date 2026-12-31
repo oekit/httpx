@@ -1,3 +1,10 @@
+## [v0.21.3] — 2026-12-31
+
+- RoundTripper HEAD/304 响应的 ContentLength 取 Content-Length 头（#475）
+- WithRetryIfFunc 单独使用构造期 WARN + godoc 明确需配 WithRetryConfig（#476）
+
+关联问题单：httpx#475、httpx#476。
+
 ## [v0.21.2] — 2026-12-30
 
 - 流式响应排水阶段受 ctx 取消/截止约束；WithMetrics prom.Registerer 守卫收口 typed-nil（#465 #466）
