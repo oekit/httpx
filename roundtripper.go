@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -204,6 +205,19 @@ func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	hresp.Header.VisitAll(func(key, value []byte) {
 		out.Header.Add(string(key), string(value))
 	})
+	// HEAD / 304 无实体体（RFC 9110 §6.4.1/#9.3.2）：响应头里保留的
+	// Content-Length 描述的是「若为 GET 会返回的表示体大小」。桥接层此前
+	// 无条件用 len(raw)=0 覆写 ContentLength，与同一 http.Response 保留的
+	// Content-Length 头自相矛盾（#475）——调用方用 HEAD 探测对象大小恒得 0。
+	// 与标准库 net/http 同口径：这类响应 ContentLength 取头值；头缺失或
+	// 非法（非整数/负值）时保持 len(raw)（HEAD/304 无体即 0）。
+	if req.Method == http.MethodHead || out.StatusCode == http.StatusNotModified {
+		if cl := out.Header.Get("Content-Length"); cl != "" {
+			if n, perr := strconv.ParseInt(cl, 10, 64); perr == nil && n >= 0 {
+				out.ContentLength = n
+			}
+		}
+	}
 	return out, nil
 }
 
