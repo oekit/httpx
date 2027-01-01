@@ -7,7 +7,7 @@ require (
 	github.com/oekit/concurrency v0.55.9
 	github.com/oekit/logx v0.20.2
 	github.com/oekit/metrics v0.8.5
-	github.com/oekit/pkg v0.94.4
+	github.com/oekit/pkg v0.95.0
 	github.com/oekit/registry v0.12.4
 	github.com/oekit/tracing v0.11.3
 	github.com/prometheus/client_golang v1.25.0
