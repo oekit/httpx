@@ -1,3 +1,7 @@
+## [v0.21.4] — 2027-01-01
+
+- 矩阵依赖地板对齐：concurrency v0.55.7 → v0.55.8、core v0.25.5 → v0.25.6、logx v0.20.1 → v0.20.2、registry v0.12.3 → v0.12.4；无 API 变更
+
 ## [v0.21.3] — 2026-12-31
 
 - RoundTripper HEAD/304 响应的 ContentLength 取 Content-Length 头（#475）
