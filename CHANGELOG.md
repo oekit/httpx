@@ -1,3 +1,8 @@
+## [v0.21.5] — 2027-01-02
+
+- httpx：新增受护标准库 HTTP 客户端装配（guarded stdlib HTTP client assembly，与 pkg/urlguard 门禁组合）；移除冗余显式 RoundTripper 类型（#490）
+- build: 矩阵依赖地板对齐（pkg v0.95.0 → v0.95.1）（#487 #489）
+
 ## [v0.21.4] — 2027-01-01
 
 - 矩阵依赖地板对齐：concurrency v0.55.7 → v0.55.8、core v0.25.5 → v0.25.6、logx v0.20.1 → v0.20.2、registry v0.12.3 → v0.12.4；无 API 变更
