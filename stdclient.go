@@ -75,7 +75,7 @@ func NewStdClient(opts StdClientOptions) (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	var transport http.RoundTripper = rt
+	transport := rt
 	if opts.Trace {
 		transport = &lazyOtelTransport{base: rt}
 	}
